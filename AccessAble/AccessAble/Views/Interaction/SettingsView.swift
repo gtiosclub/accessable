@@ -1,10 +1,12 @@
 import SwiftUI
 
+/// Owner: User Interaction (3.3 / 3.4). The Settings page, as in the high-fi Figma "settings!" frame.
 struct SettingsView: View {
     @State private var viewModel: SettingsViewModel
     @State private var isConfirmingReset = false
     @Environment(\.dismiss) private var dismiss
 
+    /// Set during onboarding: the back button moves on to the next step.
     private let onDone: (() -> Void)?
 
     init(app: AppViewModel, onDone: (() -> Void)? = nil) {
@@ -16,86 +18,76 @@ struct SettingsView: View {
         if let onDone { onDone() } else { dismiss() }
     }
 
+    /// The Figma annotations, shown under each setting when "Include Settings Descriptions" is on.
+    private func described(_ text: String) -> String? {
+        viewModel.preferences.includesSettingsDescriptions ? text : nil
+    }
+
     var body: some View {
         @Bindable var viewModel = viewModel
         ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
-                header
-
-                SettingsSectionTitle("Basics")
-                VStack(spacing: 0) {
-                    SettingsToggleRow("Haptics", isOn: channelBinding(.haptics))
-                    SettingsToggleRow("Speech Sounds", isOn: channelBinding(.speech))
-                    SettingsToggleRow("Phone Aiming Help", isOn: $viewModel.preferences.phoneAimingHelp)
-                    SettingsToggleRow("Use Metric for Distance", isOn: $viewModel.preferences.usesMetricUnits)
-                }
-                .padding(.leading, 8)
-
-                SettingsSectionTitle("Navigation Info Output")
-                SettingsCard("Auto Repeat Announcements") {
-                    ForEach(AutoRepeat.allCases, id: \.self) { option in
-                        SettingsOptionRow(
-                            option.displayName,
-                            isSelected: viewModel.preferences.autoRepeat == option
-                        ) {
-                            viewModel.preferences.autoRepeat = option
-                        }
-                    }
-                }
-                topicCard("Prioritized information", list: .prioritized, options: Self.prioritizedOptions)
-                aiPrioritiesCard
-
-                SettingsSectionTitle("Prompted VS. Unprompted Info")
-                topicCard("Unprompted Announcements", list: .unprompted, options: Self.allTopicOptions)
-                topicCard("Prompted Announcements", list: .prompted, options: Self.allTopicOptions)
-
-                SettingsSectionTitle("Advanced")
-                VStack(spacing: 0) {
-                    SettingsToggleRow("System Screen Reader", isOn: $viewModel.preferences.usesSystemScreenReader)
-                    SettingsToggleRow("Quick Settings", isOn: $viewModel.preferences.quickSettingsEnabled)
-                    SettingsToggleRow("Spatial Audio", isOn: channelBinding(.spatialAudio))
-                    profileControls
-                }
-                .padding(.leading, 8)
-
-                SettingsCard("Announcement Types") {
-                    ForEach(AnnouncementCategory.allCases, id: \.self) { category in
-                        SettingsOptionRow(
-                            category.rawValue.capitalized,
-                            isSelected: viewModel.isEnabled(category)
-                        ) {
-                            viewModel.setCategory(category, enabled: !viewModel.isEnabled(category))
-                        }
+            VStack(alignment: .leading, spacing: 36) {
+                SettingsSection("Basics", spacing: 8) {
+                    SettingsGroup {
+                        SettingsToggleRow("Haptics",
+                                          description: described("Feel vibrations for turns, hazards, crossings, and more."),
+                                          isOn: channelBinding(.haptics), large: true)
+                        SettingsToggleRow("Speech Sounds",
+                                          description: described("Speech turned on for all announcements"),
+                                          isOn: channelBinding(.speech), large: true)
+                        SettingsToggleRow("Phone Aiming Help",
+                                          description: described("AI estimates which way the user should move their phone to get more information on camera."),
+                                          isOn: $viewModel.preferences.phoneAimingHelp, large: true)
+                        SettingsToggleRow("Use Metric for Distance",
+                                          description: described("American unit will be used if not selected."),
+                                          isOn: $viewModel.preferences.usesMetricUnits, large: true)
+                        SettingsToggleRow("Use Time for Distance",
+                                          description: described("Estimates the time it takes to walk a certain distance when giving directions."),
+                                          isOn: $viewModel.preferences.usesTimeForDistance, large: true)
                     }
                 }
 
-                resetCard
-
-                NavigationLink {
-                    DeveloperToolsView()
-                } label: {
-                    HStack {
-                        Text("Developer Tools")
-                        Spacer()
-                        Image(systemName: "chevron.right")
-                            .accessibilityHidden(true)
+                SettingsSection("Navigation Info Output") {
+                    SettingsSubsection(
+                        "Auto Repeat Announcements",
+                        description: described("Choose how many times directions and non-hazard related announcements repeat as you approach them. Safety alerts have 1 minimum repetition regardless.")
+                    ) {
+                        autoRepeatChoices
                     }
-                    .font(.body)
-                    .foregroundStyle(.white)
-                    .frame(minHeight: AccessibilityMetrics.minimumTapTarget)
-                    .contentShape(Rectangle())
+                    topicToggles("Prioritized information", list: .prioritized, topics: Self.prioritizedTopics,
+                                 description: described("Choose which type of information gets announced first when multiple information outputs at the same time."))
                 }
-                .buttonStyle(.plain)
-                .padding(.horizontal, 8)
-                .accessibilityHint("Camera guidance, live detection, and trip screens for testing")
+
+                SettingsSection("Information Types") {
+                    topicToggles("Unprompted Announcements", list: .unprompted, topics: InfoTopic.allCases,
+                                 description: described("Choose which type of information gets announced automatically."))
+                    topicToggles("Prompted Announcements", list: .prompted, topics: InfoTopic.allCases,
+                                 description: described("Choose which type of information the AI Agent outputs when you click on “Describe My Surroundings” button."))
+                }
+
+                SettingsSection("Advanced") {
+                    SettingsGroup {
+                        SettingsToggleRow("Include Settings Descriptions",
+                                          isOn: $viewModel.preferences.includesSettingsDescriptions)
+                        // A switch, as in Figma. Turning it on asks first; it springs back afterwards.
+                        SettingsToggleRow("Reset to Default Settings",
+                                          isOn: Binding(
+                                              get: { isConfirmingReset },
+                                              set: { if $0 { Haptics.play(.warning); isConfirmingReset = true } }
+                                          ),
+                                          hint: "Asks before resetting")
+                    }
+                }
             }
-            .padding(.horizontal, 16)
-            .padding(.bottom, 24)
+            .padding(.horizontal, 24)
+            .padding(.top, 16)
+            .padding(.bottom, 32)
         }
-        .background(SettingsPalette.background.ignoresSafeArea())
+        .safeAreaInset(edge: .top, spacing: 0) { header }
+        .background(Color.black.ignoresSafeArea())
         .environment(\.colorScheme, .dark)
         .toolbar(.hidden, for: .navigationBar)
-        // VoiceOver two-finger scrub, since the back button is replaced by the Done button.
+        // VoiceOver two-finger scrub goes back, since the system back button is hidden.
         .accessibilityAction(.escape) { done() }
         .confirmationDialog(
             "Reset all settings to their defaults?",
@@ -110,150 +102,71 @@ struct SettingsView: View {
         }
     }
 
+    // MARK: - Header
 
     private var header: some View {
-        HStack(alignment: .center) {
-            Text("Set Preferences")
+        HStack(spacing: 8) {
+            Button(action: done) {
+                Image(systemName: "chevron.left")
+                    .font(.largeTitle.bold())
+                    .foregroundStyle(Theme.textOffWhite)
+                    .frame(width: 40, height: 40)
+                    .minimumTapTarget()
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(onDone == nil ? "Back" : "Done")
+            .accessibilityHint(onDone == nil ? "Changes are already saved." : "Saves your settings and starts the tutorial.")
+            Text("Settings")
                 .font(.largeTitle.bold())
                 .foregroundStyle(.white)
                 .accessibilityAddTraits(.isHeader)
-            Spacer(minLength: 12)
-            Button {
-                done()
-            } label: {
-                Image(systemName: "checkmark")
-                    .font(.title2.weight(.semibold))
-                    .foregroundStyle(.white)
-                    .frame(width: 48, height: 48)
-                    .background(Circle().fill(SettingsPalette.done))
-                    .overlay(Circle().strokeBorder(.white, lineWidth: 2))
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Done")
-            .accessibilityHint("Closes settings. Changes are already saved.")
-        }
-        .padding(.top, 8)
-    }
-
-    /// Controls for profile fields the mockup doesn't cover.
-    @ViewBuilder
-    private var profileControls: some View {
-        @Bindable var viewModel = viewModel
-        SettingsPickerRow("Vision Preset", selection: Binding(
-            get: { viewModel.profile.visionLevel },
-            set: { viewModel.applyPreset($0) }
-        )) {
-            ForEach(VisionLevel.allCases, id: \.self) { Text($0.displayName) }
-        }
-        SettingsPickerRow("Announcement Detail", selection: $viewModel.profile.verbosity) {
-            Text("Important only").tag(Verbosity.passive)
-            Text("Everything").tag(Verbosity.active)
-        }
-        SettingsSliderRow("Speech Rate", value: $viewModel.profile.speechRate, in: 0.3...0.7)
-        SettingsSliderRow("Haptic Strength", value: $viewModel.profile.hapticIntensity, in: 0...1)
-        SettingsPickerRow(
-            "Performance",
-            selection: $viewModel.performanceSetting,
-            footnote: "Currently \(viewModel.currentPerformanceMode == .battery ? "saving battery" : "using best quality")"
-        ) {
-            Text("Automatic").tag(PerformanceModeSetting.automatic)
-            Text("Best quality").tag(PerformanceModeSetting.normal)
-            Text("Save battery").tag(PerformanceModeSetting.battery)
-        }
-    }
-
-    private var resetCard: some View {
-        Button {
-            // Warning, since it asks for confirmation before resetting.
-            Haptics.play(.warning)
-            isConfirmingReset = true
-        } label: {
-            HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Reset to Default Settings")
-                        .font(.subheadline.bold())
-                    Text("Restores every setting on this page to its original value.")
-                        .font(.footnote)
-                }
-                .multilineTextAlignment(.leading)
-                Spacer(minLength: 0)
-                Image(systemName: "arrow.counterclockwise")
-                    .font(.title3.weight(.semibold))
-                    .foregroundStyle(SettingsPalette.accent)
-                    .accessibilityHidden(true)
-            }
-            .foregroundStyle(.white)
-            .padding(12)
-            .frame(maxWidth: .infinity, minHeight: AccessibilityMetrics.minimumTapTarget)
-            .settingsCardBackground()
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityHint("Asks before resetting")
-    }
-
-    /// T23's ranking: the order Ask AI mentions things in. Arrows, not drag handles, since the
-    /// page is a scroll view rather than a list.
-    private var aiPrioritiesCard: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            SettingsCard("Ask AI — mention first") {
-                ForEach(viewModel.profile.aiPriorities.order, id: \.self) { category in
-                    aiPriorityRow(category)
-                }
-            }
-            Text("Hazards close ahead are always mentioned first.")
-                .font(.footnote)
-                .foregroundStyle(.white.opacity(0.75))
-                .padding(.horizontal, 8)
-        }
-    }
-
-    private func aiPriorityRow(_ category: AIInfoCategory) -> some View {
-        let order = viewModel.profile.aiPriorities.order
-        let position = (order.firstIndex(of: category) ?? 0) + 1
-        return HStack(spacing: 4) {
-            Text("\(position). \(category.displayName)")
-                .font(.subheadline)
-                .foregroundStyle(.white)
             Spacer(minLength: 0)
-            moveButton("chevron.up", isEnabled: position > 1) { move(category, by: -1) }
-            moveButton("chevron.down", isEnabled: position < order.count) { move(category, by: 1) }
         }
-        .frame(maxWidth: .infinity, minHeight: AccessibilityMetrics.minimumTapTarget, alignment: .leading)
-        // VoiceOver hears one row and moves it with the rotor's Actions.
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(category.displayName)
-        .accessibilityValue("\(position) of \(order.count)")
-        .accessibilityAction(named: "Move up") { move(category, by: -1) }
-        .accessibilityAction(named: "Move down") { move(category, by: 1) }
+        .padding(.horizontal, 24)
+        .padding(.vertical, 4)
+        .background(Color.black.ignoresSafeArea(edges: .top))
     }
 
-    private func move(_ category: AIInfoCategory, by offset: Int) {
-        Haptics.play(.selection)
-        viewModel.moveAIPriority(category, by: offset)
-    }
+    // MARK: - Lists
 
-    private func moveButton(_ systemImage: String, isEnabled: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: systemImage)
-                .font(.body.weight(.semibold))
-                .foregroundStyle(SettingsPalette.accent)
-                .frame(width: AccessibilityMetrics.minimumTapTarget, height: AccessibilityMetrics.minimumTapTarget)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .disabled(!isEnabled)
-        .opacity(isEnabled ? 1 : 0.3)
-    }
-
-    private func topicCard(_ title: String, list: InfoTopicList, options: [TopicOption]) -> some View {
-        SettingsCard(title) {
-            ForEach(options) { option in
-                SettingsOptionRow(option.label, isSelected: viewModel.isSelected(option.topic, in: list)) {
-                    viewModel.toggle(option.topic, in: list)
+    private var autoRepeatChoices: some View {
+        VStack(spacing: 0) {
+            ForEach(Array(AutoRepeat.allCases.enumerated()), id: \.element) { index, option in
+                if index > 0 { SettingsSeparator() }
+                SettingsChoiceRow(
+                    option.displayName,
+                    isSelected: viewModel.preferences.autoRepeat == option
+                ) {
+                    viewModel.preferences.autoRepeat = option
                 }
             }
         }
+        .background(Theme.darkGrey)
+        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .accessibilityElement(children: .contain)
+    }
+
+    private func topicToggles(
+        _ title: String,
+        list: InfoTopicList,
+        topics: [InfoTopic],
+        description: String?
+    ) -> some View {
+        SettingsSubsection(title, description: description) {
+            SettingsGroup {
+                ForEach(topics, id: \.self) { topic in
+                    SettingsToggleRow(topic.displayName, isOn: topicBinding(topic, in: list), hint: topic.detail)
+                }
+            }
+        }
+    }
+
+    private func topicBinding(_ topic: InfoTopic, in list: InfoTopicList) -> Binding<Bool> {
+        Binding(
+            get: { viewModel.isSelected(topic, in: list) },
+            set: { _ in viewModel.toggle(topic, in: list) }
+        )
     }
 
     private func channelBinding(_ channel: GuidanceChannels) -> Binding<Bool> {
@@ -263,195 +176,142 @@ struct SettingsView: View {
         )
     }
 
-    private struct TopicOption: Identifiable {
-        let topic: InfoTopic
-        var label: String
+    private static let prioritizedTopics: [InfoTopic] =
+        [.detailedDescription, .trafficAndCrowds, .openingsAndObstacles, .signsAndText]
 
-        init(_ topic: InfoTopic, label: String? = nil) {
-            self.topic = topic
-            self.label = label ?? topic.displayName
-        }
-
-        var id: InfoTopic { topic }
-    }
-
-    private static let allTopicOptions = InfoTopic.allCases.map { TopicOption($0) }
-
-    private static let prioritizedOptions = [
-        TopicOption(.detailedDescription),
-        TopicOption(.trafficAndCrowds),
-        TopicOption(.openingsAndObstacles),
-        TopicOption(.signsAndText, label: "Recognized signs/texts in view"),
-    ]
 }
 
-// MARK: - Styling
+// MARK: - Building blocks
 
-private enum SettingsPalette {
-    static let background = Color(red: 0.11, green: 0.16, blue: 0.23)
-    static let card = Color(white: 0.29)
-    static let done = Color(red: 0.22, green: 0.55, blue: 0.24)
-    /// Lighter than system blue so checkmarks keep 3:1 contrast on the gray cards.
-    static let accent = Color(red: 0.40, green: 0.66, blue: 1.0)
-    static let rowSeparator = Color.white.opacity(0.22)
-    static let cardSeparator = Color.white.opacity(0.35)
-}
+/// Toggle "on" color from the Figma switch component.
+private let settingsToggleTint = Color.blue
 
-private extension View {
-    func settingsCardBackground() -> some View {
-        background(SettingsPalette.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .strokeBorder(.white, lineWidth: 1.5)
-            )
-    }
-}
-
-private struct SettingsSectionTitle: View {
+/// Section with a 28 pt bold title ("Basics", "Advanced").
+private struct SettingsSection<Content: View>: View {
     let title: String
-
-    init(_ title: String) { self.title = title }
-
-    var body: some View {
-        Text(title)
-            .font(.title3)
-            .foregroundStyle(.white)
-            .padding(.top, 8)
-            .accessibilityAddTraits(.isHeader)
-    }
-}
-
-/// A plain row on the page background with a hairline under it.
-private struct SettingsRow<Content: View>: View {
+    var spacing: CGFloat = 16
     @ViewBuilder let content: Content
 
-    var body: some View {
-        VStack(spacing: 0) {
-            content
-                .frame(maxWidth: .infinity, minHeight: AccessibilityMetrics.minimumTapTarget, alignment: .leading)
-                .padding(.vertical, 4)
-            Rectangle()
-                .fill(SettingsPalette.rowSeparator)
-                .frame(height: 1)
-                .accessibilityHidden(true)
-        }
-    }
-}
-
-private struct SettingsToggleRow: View {
-    let title: String
-    @Binding var isOn: Bool
-
-    init(_ title: String, isOn: Binding<Bool>) {
+    init(_ title: String, spacing: CGFloat = 16, @ViewBuilder content: () -> Content) {
         self.title = title
-        _isOn = isOn
-    }
-
-    var body: some View {
-        SettingsRow {
-            Toggle(title, isOn: $isOn.withSelectionHaptic())
-                .font(.body)
-                .foregroundStyle(.white)
-                .tint(SettingsPalette.accent)
-        }
-    }
-}
-
-private struct SettingsPickerRow<Value: Hashable, Options: View>: View {
-    let title: String
-    @Binding var selection: Value
-    var footnote: String?
-    @ViewBuilder let options: Options
-
-    init(_ title: String, selection: Binding<Value>, footnote: String? = nil, @ViewBuilder options: () -> Options) {
-        self.title = title
-        _selection = selection
-        self.footnote = footnote
-        self.options = options()
-    }
-
-    var body: some View {
-        SettingsRow {
-            VStack(alignment: .leading, spacing: 2) {
-                LabeledContent {
-                    Picker(title, selection: $selection.withSelectionHaptic()) { options }
-                        .pickerStyle(.menu)
-                        .labelsHidden()
-                        .tint(SettingsPalette.accent)
-                } label: {
-                    Text(title).foregroundStyle(.white)
-                }
-                if let footnote {
-                    Text(footnote)
-                        .font(.footnote)
-                        .foregroundStyle(.white.opacity(0.75))
-                }
-            }
-        }
-    }
-}
-
-private struct SettingsSliderRow: View {
-    let title: String
-    @Binding var value: Float
-    let range: ClosedRange<Float>
-
-    init(_ title: String, value: Binding<Float>, in range: ClosedRange<Float>) {
-        self.title = title
-        _value = value
-        self.range = range
-    }
-
-    var body: some View {
-        SettingsRow {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(title)
-                    .foregroundStyle(.white)
-                    .accessibilityHidden(true)
-                Slider(value: $value, in: range) { Text(title) }
-                    .tint(SettingsPalette.accent)
-            }
-        }
-    }
-}
-
-/// A rounded, outlined card with a bold title and a list of rows separated by hairlines.
-private struct SettingsCard<Content: View>: View {
-    let title: String
-    @ViewBuilder let content: Content
-
-    init(_ title: String, @ViewBuilder content: () -> Content) {
-        self.title = title
+        self.spacing = spacing
         self.content = content()
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        VStack(alignment: .leading, spacing: spacing) {
             Text(title)
-                .font(.subheadline.bold())
-                .foregroundStyle(.white)
-                .padding(.vertical, 12)
+                .font(.title.bold())
+                .foregroundStyle(Theme.textOffWhite)
                 .accessibilityAddTraits(.isHeader)
+            content
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// A 20 pt semibold subtitle over a card ("Auto Repeat Announcements").
+private struct SettingsSubsection<Content: View>: View {
+    let title: String
+    var description: String?
+    @ViewBuilder let content: Content
+
+    init(_ title: String, description: String? = nil, @ViewBuilder content: () -> Content) {
+        self.title = title
+        self.description = description
+        self.content = content()
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title)
+                    .font(.title3.weight(.semibold))
+                    .foregroundStyle(Theme.textOffWhite)
+                    .opacity(0.8)
+                    .accessibilityAddTraits(.isHeader)
+                if let description {
+                    Text(description)
+                        .font(.callout)
+                        .foregroundStyle(Theme.textOffWhite.opacity(0.8))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .padding(.horizontal, 8)
+            content
+        }
+        .padding(.vertical, 4)
+    }
+}
+
+/// Dark grey rounded card; rows are separated by thin cyan lines.
+private struct SettingsGroup<Content: View>: View {
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        VStack(spacing: 0) {
             Group(subviews: content) { rows in
-                ForEach(rows) { row in
-                    Rectangle()
-                        .fill(SettingsPalette.cardSeparator)
-                        .frame(height: 1)
-                        .accessibilityHidden(true)
+                ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
+                    if index > 0 { SettingsSeparator() }
                     row
                 }
             }
         }
         .padding(.horizontal, 12)
-        .padding(.bottom, 4)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .settingsCardBackground()
+        .background(Theme.darkGrey, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         .accessibilityElement(children: .contain)
     }
 }
 
-/// A selectable row inside a card: label on the left, checkmark on the right when selected.
-private struct SettingsOptionRow: View {
+private struct SettingsSeparator: View {
+    var body: some View {
+        Rectangle()
+            .fill(Theme.goodButton)
+            .frame(height: 1)
+            .accessibilityHidden(true)
+    }
+}
+
+/// A title, optional description, and a switch. `large` is the 22 pt Basics style.
+private struct SettingsToggleRow: View {
+    let title: String
+    var description: String?
+    var hint: String?
+    var large: Bool
+    @Binding var isOn: Bool
+
+    init(_ title: String, description: String? = nil, isOn: Binding<Bool>, hint: String? = nil, large: Bool = false) {
+        self.title = title
+        self.description = description
+        self.hint = hint
+        self.large = large
+        _isOn = isOn
+    }
+
+    var body: some View {
+        Toggle(isOn: $isOn.withSelectionHaptic()) {
+            VStack(alignment: .leading, spacing: 0) {
+                Text(title)
+                    .font(large ? .title2 : .body)
+                    .foregroundStyle(large ? .white : Theme.textOffWhite)
+                if let description {
+                    Text(description)
+                        .font(.callout)
+                        .foregroundStyle(.white)
+                }
+            }
+        }
+        .tint(settingsToggleTint)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 16)
+        .frame(maxWidth: .infinity, minHeight: AccessibilityMetrics.minimumTapTarget, alignment: .leading)
+        .accessibilityHint(hint ?? "")
+    }
+}
+
+/// One choice in a pick-one list. The selected choice is filled cyan with black text.
+private struct SettingsChoiceRow: View {
     let title: String
     let isSelected: Bool
     let action: () -> Void
@@ -467,22 +327,14 @@ private struct SettingsOptionRow: View {
             Haptics.play(.selection)
             action()
         } label: {
-            HStack(spacing: 12) {
-                Text(title)
-                    .font(.subheadline)
-                    .multilineTextAlignment(.leading)
-                    .fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 0)
-                Image(systemName: "checkmark")
-                    .font(.body.weight(.semibold))
-                    .foregroundStyle(SettingsPalette.accent)
-                    .opacity(isSelected ? 1 : 0)
-                    .accessibilityHidden(true)
-            }
-            .foregroundStyle(.white)
-            .padding(.vertical, 8)
-            .frame(maxWidth: .infinity, minHeight: AccessibilityMetrics.minimumTapTarget, alignment: .leading)
-            .contentShape(Rectangle())
+            Text(title)
+                .font(.body)
+                .foregroundStyle(isSelected ? .black : Theme.textOffWhite)
+                .padding(.horizontal, 24)
+                .padding(.vertical, 12)
+                .frame(maxWidth: .infinity, minHeight: AccessibilityMetrics.minimumTapTarget, alignment: .leading)
+                .background(isSelected ? Theme.goodButton : .clear)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(isSelected ? .isSelected : [])

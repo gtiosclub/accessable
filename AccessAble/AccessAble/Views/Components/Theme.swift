@@ -17,6 +17,10 @@ enum Theme {
     /// Opacity for controls that are shown but not active (tutorial, first/last route).
     static let dimmedOpacity = 0.45
     static let textOffWhite = Color(white: 0.94)
+    /// Figma "dark-drey": card fill on the Settings page.
+    static let darkGrey = Color(hex: 0x383838)
+    /// Figma "v2-good-button-color": separators and the selected choice on the Settings page.
+    static let goodButton = Color(hex: 0xB1FCF9)
 }
 
 // MARK: - Buttons
