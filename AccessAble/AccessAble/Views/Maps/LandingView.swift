@@ -179,10 +179,25 @@ struct CampusMap: View {
     }
 
     /// An arrow the way the user faces, turned back by however far the map is turned, or a dot while neither `facing`
-    /// nor the compass has said: an arrow fixed to the screen would point the wrong way once the user pans.
+    /// nor the compass has said: an arrow fixed to the screen would point the wrong way once the user pans. Redrawn
+    /// every second while it rests on MapKit's reading, since nothing else redraws it once that reading stops coming.
+    @ViewBuilder
     private func userMarker(heading: CLHeading?) -> some View {
-        let facing = facing ?? Self.facing(heading)
-        return Image(systemName: facing == nil ? "circle.fill" : "location.north.fill")
+        if let facing {
+            marker(facing: facing)
+        } else {
+            TimelineView(.periodic(from: .now, by: 1)) { context in
+                let reading = heading.flatMap {
+                    Self.fallbackFacing(trueHeading: $0.trueHeading, magneticHeading: $0.magneticHeading,
+                                        accuracy: $0.headingAccuracy, timestamp: $0.timestamp, now: context.date)
+                }
+                marker(facing: reading)
+            }
+        }
+    }
+
+    private func marker(facing: Double?) -> some View {
+        Image(systemName: facing == nil ? "circle.fill" : "location.north.fill")
             .font(.title)
             .foregroundStyle(Color(red: 0.2, green: 0.2, blue: 0.75))
             .padding(18)
@@ -190,10 +205,14 @@ struct CampusMap: View {
             .background(.white.opacity(0.7), in: Circle())
     }
 
-    /// Degrees clockwise from north, true north when known; nil for an invalid reading.
-    private static func facing(_ heading: CLHeading?) -> Double? {
-        guard let heading, heading.headingAccuracy >= 0 else { return nil }
-        return heading.trueHeading >= 0 ? heading.trueHeading : heading.magneticHeading
+    /// MapKit's compass reading in degrees clockwise from north, true north when known, held to the trip's own rules:
+    /// nil when invalid, rougher than the compass is trusted, or old. MapKit stops sending headings once its camera
+    /// stops following, and an old one would leave an arrow frozen pointing one way.
+    static func fallbackFacing(trueHeading: Double, magneticHeading: Double, accuracy: Double,
+                               timestamp: Date, now: Date) -> Double? {
+        guard accuracy >= 0, accuracy <= HeadingEstimator.maximumCompassError,
+              now.timeIntervalSince(timestamp) <= HeadingEstimator.maximumSampleAge else { return nil }
+        return trueHeading >= 0 ? trueHeading : magneticHeading
     }
 
     /// Points; thicker when Increase Contrast is on.

@@ -22,7 +22,7 @@ struct HeadingEstimator {
     // a course rougher than this can point down the wrong street
     private static let maximumCourseError: Double = 45
     // close enough to tell one street from the next; worse means interference or a compass needing calibration
-    private static let maximumCompassError: Double = 25
+    static let maximumCompassError: Double = 25
     /// Seconds a reading counts for; an older one may be from before the user turned.
     static let maximumSampleAge: TimeInterval = 3
     // as long as `LocationFusion` trusts a reading, so one dropped reading doesn't flip the source
