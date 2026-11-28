@@ -14,7 +14,7 @@ enum SearchProblem: Equatable {
         case .suggestionsUnavailable:
             "Couldn't load suggestions. Check your connection and keep typing."
         case .lookupFailed(let suggestion):
-            "Couldn't get details for \(suggestion.title)."
+            "Couldn't get details for \(suggestion.title). Check your connection and try again."
         }
     }
 }

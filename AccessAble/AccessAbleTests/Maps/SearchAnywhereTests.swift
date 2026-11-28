@@ -202,6 +202,39 @@ struct SearchAnywhereTests {
     }
 
     @Test
+    func lookupWithoutACompletionSearchesTheSuggestionText() {
+        let suggestion = SearchSuggestion(title: "Clough Undergraduate Learning Commons", subtitle: "Atlanta, GA")
+
+        let request = LiveMapKitAutocompleter.request(for: suggestion, completion: nil)
+
+        #expect(request.naturalLanguageQuery == "Clough Undergraduate Learning Commons Atlanta, GA")
+        #expect(request.resultTypes == [.address, .pointOfInterest])
+    }
+
+    @Test
+    func lookupWithoutASubtitleSearchesTheTitleAlone() {
+        let suggestion = SearchSuggestion(title: "Clough Commons", subtitle: "")
+
+        let request = LiveMapKitAutocompleter.request(for: suggestion, completion: nil)
+
+        #expect(request.naturalLanguageQuery == "Clough Commons")
+    }
+
+    @Test
+    func refreshedResultsKeepCompletionsForSuggestionsStillOnScreen() {
+        let clough = SearchSuggestion(title: "Clough", subtitle: "Atlanta, GA")
+        let tower = SearchSuggestion(title: "Willis Tower", subtitle: "Chicago, IL")
+
+        let refreshed = LiveMapKitAutocompleter.suggestions(
+            from: [tower.title, tower.title],
+            merging: [clough.id: clough.title]
+        ) { SearchSuggestion(title: $0, subtitle: "Chicago, IL") }
+
+        #expect(refreshed.suggestions == [tower])
+        #expect(refreshed.completions == [clough.id: clough.title, tower.id: tower.title])
+    }
+
+    @Test
     func farResultIsSpokenInMiles() {
         let willisTower = SearchSuggestion(title: "Willis Tower", subtitle: "Chicago, IL", coordinate: chicago)
 

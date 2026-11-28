@@ -302,7 +302,8 @@ struct ActiveTripView: View {
                     coordinate: GeoCoordinate(latitude: session.plan.place.latitude, longitude: session.plan.place.longitude)
                 ),
                 accessibilityLabel: session.mapAccessibilityLabel,
-                reports: session.mapReports
+                reports: session.mapReports,
+                facing: session.mapFacing
             )
             .padding(.bottom, controlPanelHeight)
             // fills the panel's rounded top corners, so the map's edge never shows behind them

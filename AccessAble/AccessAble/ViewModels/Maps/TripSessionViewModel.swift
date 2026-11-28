@@ -143,6 +143,9 @@ final class TripSessionViewModel {
 
     var hasArrived: Bool { directions?.tripState.phase == .arrived }
 
+    /// Degrees from true north the map's marker points, from the heading directions go by; nil leaves it to the map.
+    var mapFacing: Double? { directions?.heading?.degrees }
+
     /// VoiceOver reads the map as this one element, the reports on it included.
     var mapAccessibilityLabel: String {
         let map = directions?.mapAccessibilityLabel ?? "Map showing walking directions to \(destinationName)."
