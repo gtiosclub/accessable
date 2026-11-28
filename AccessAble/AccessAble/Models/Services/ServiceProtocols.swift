@@ -162,6 +162,9 @@ protocol TripStateProviding: Sendable {
     /// The active reports near the trip's route, the user's own included, to show on the map: on each report snapshot
     /// and route change, and empty from the start and end of each trip. A new subscriber hears the latest.
     func mapReports() -> AsyncStream<[Report]>
+    /// Which way the user faces, for the map's marker: the heading directions go by, nil while it is unknown, and nil
+    /// from the start and end of each trip. A new subscriber hears the latest.
+    func mapHeadings() -> AsyncStream<UserHeading?>
     /// The screen is done with the question about `reportID`. The next question waits for this.
     func reportQuestionEnded(_ reportID: String, outcome: ReportQuestionOutcome) async
 }
@@ -172,6 +175,10 @@ extension TripStateProviding {
     }
 
     func mapReports() -> AsyncStream<[Report]> {
+        AsyncStream { $0.finish() }
+    }
+
+    func mapHeadings() -> AsyncStream<UserHeading?> {
         AsyncStream { $0.finish() }
     }
 }

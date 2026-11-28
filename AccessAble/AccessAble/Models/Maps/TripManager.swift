@@ -16,6 +16,8 @@ actor TripManager: TripStateProviding {
     // replayed, so a map that opens mid-trip shows them; emptied when a trip starts or ends, so it never shows the
     // last trip's
     private nonisolated let shownReports = Broadcaster<[Report]>(replaysLatest: true)
+    // replayed, so a map that opens mid-trip turns its marker at once; nil from the start and end of each trip
+    private nonisolated let shownHeadings = Broadcaster<UserHeading?>(replaysLatest: true)
 
     private let location: any LocationProvider
     private let routing: any RoutingService
@@ -126,6 +128,10 @@ actor TripManager: TripStateProviding {
     private static let rerouteFixAge: TimeInterval = 10
     // reroutes for new reports ahead, apart from the off-route ones, so reports can't use up a lost user's
     private static let maximumReportReroutes = 2
+    // degrees, finer than the marker's arrow can show
+    private static let mapHeadingStep: Double = 1
+    // seconds; well inside `HeadingEstimator.maximumSampleAge`, so a heading the map holds is never taken for stale
+    private static let mapHeadingRefresh: TimeInterval = 1
     // waits before listening again after the report stream ends, on an error or signed out: longer each time in a
     // row, so a stream that keeps ending doesn't spin
     private static let reportRetryDelays: [Duration] = [.seconds(5), .seconds(15), .seconds(60)]
@@ -222,6 +228,10 @@ actor TripManager: TripStateProviding {
         shownReports.stream()
     }
 
+    nonisolated func mapHeadings() -> AsyncStream<UserHeading?> {
+        shownHeadings.stream()
+    }
+
     func startTrip(route: NavigationRoute, destination: Destination, preferences: RoutePreferences,
                    resumingAtStep: Int?) async {
         generation += 1
@@ -257,6 +267,7 @@ actor TripManager: TripStateProviding {
         lastPreciseFixAt = nil
         lastFix = nil
         headingEstimator = HeadingEstimator()
+        shownHeadings.send(nil)
         tripStartedAt = now()
         lastGoodFixAt = nil
         isSignalWeak = false
@@ -368,6 +379,7 @@ actor TripManager: TripStateProviding {
         lastVoteAt = nil
         notAskedAt = [:]
         routes.send(nil)
+        shownHeadings.send(nil)
         states.send(TripState(phase: .planning, updatedAt: now()))
         await setTripTracking(false)
         // a trip started meanwhile shouldn't hear that it ended, and has its own recording
@@ -422,6 +434,7 @@ actor TripManager: TripStateProviding {
             lastFix = sample
         }
         headingEstimator.update(with: sample)
+        publishHeading()
 
         let previousStep = progress?.nextStepIndex
         let wasAwaitingPlacement = resumedStart == .awaitingPlacement
@@ -477,6 +490,21 @@ actor TripManager: TripStateProviding {
     private func handle(_ sample: HeadingSample, generation: Int) {
         guard self.generation == generation else { return }
         headingEstimator.update(with: sample)
+        publishHeading()
+    }
+
+    /// Sends the map the way the user faces, the one directions go by. A turn of under a degree from the same
+    /// source within a second isn't sent, so the map doesn't redraw on every compass reading.
+    private func publishHeading() {
+        let heading = headingEstimator.heading(at: now())
+        let shown = shownHeadings.latest ?? nil
+        guard heading != shown else { return }
+        if let heading, let shown, heading.source == shown.source,
+           abs(RelativeBearing(degrees: heading.degrees - shown.degrees).degrees) < Self.mapHeadingStep,
+           heading.timestamp.timeIntervalSince(shown.timestamp) < Self.mapHeadingRefresh {
+            return
+        }
+        shownHeadings.send(heading)
     }
 
     private static func cueStep(of event: RouteProgressTracker.GuidanceEvent) -> Int? {
@@ -497,6 +525,8 @@ actor TripManager: TripStateProviding {
         deliveredIDs = []
         batteryWarningIDs = [:]
         battery?.stop()
+        // with the compass off it would go stale
+        shownHeadings.send(nil)
         if phase == .paused {
             arrivedWhilePaused = true
             publish(at: time)

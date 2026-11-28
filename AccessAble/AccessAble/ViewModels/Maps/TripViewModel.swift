@@ -18,6 +18,9 @@ final class TripViewModel {
     /// True while Start refreshes a stale route, so a second tap can't start the trip twice.
     private(set) var isStartingTrip = false
 
+    /// The latest from the trip, however old; read through `heading`.
+    private var latestHeading: UserHeading?
+
     @ObservationIgnored private let services: AppServices
     @ObservationIgnored private let now: () -> Date
     @ObservationIgnored private let warnsOfPassedReports: @MainActor () -> Bool
@@ -91,6 +94,14 @@ final class TripViewModel {
         guard let latestPreciseFix,
               now().timeIntervalSince(latestPreciseFix.timestamp) <= Self.maximumReportFixAge else { return nil }
         return latestPreciseFix
+    }
+
+    /// Which way the user faces, from the trip, while it is recent enough to be current: a heading the trip stopped
+    /// sending, as when the compass goes quiet, may be from before the user turned.
+    var heading: UserHeading? {
+        guard let latestHeading,
+              now().timeIntervalSince(latestHeading.timestamp) <= HeadingEstimator.maximumSampleAge else { return nil }
+        return latestHeading
     }
 
     /// The route found so far, to hand on to the next screen.
@@ -193,6 +204,11 @@ final class TripViewModel {
                     await self.receive(route)
                 }
             }
+            group.addTask { [trip = services.trip] in
+                for await heading in trip.mapHeadings() {
+                    await self.receive(heading)
+                }
+            }
             group.addTask { [location = services.location] in
                 for await authorization in location.authorizationStates() {
                     await self.receive(authorization)
@@ -268,6 +284,7 @@ final class TripViewModel {
         guard let route, tripState.phase != .arrived else { return }
         self.route = route
     }
+    private func receive(_ heading: UserHeading?) { latestHeading = heading }
     private func receive(_ authorization: LocationAuthorization) { locationAuthorization = authorization }
 
     private func receive(_ sample: LocationSample) {
