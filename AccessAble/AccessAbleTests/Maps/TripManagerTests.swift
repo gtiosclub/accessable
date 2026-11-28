@@ -6,42 +6,79 @@ import Testing
 // MARK: Fakes
 
 /// A clock the test moves by hand; `sleep` returns when the clock passes its deadline.
-private final class TestClock: Sendable {
+private final class TestClock: Clock, @unchecked Sendable {
+    struct Instant: InstantProtocol {
+        let offset: Duration
+
+        func advanced(by duration: Duration) -> Instant { Instant(offset: offset + duration) }
+        func duration(to other: Instant) -> Duration { other.offset - offset }
+        static func < (lhs: Instant, rhs: Instant) -> Bool { lhs.offset < rhs.offset }
+    }
+
     private struct Sleeper {
-        let deadline: Date
+        let deadline: Instant
         let seconds: TimeInterval
         let continuation: CheckedContinuation<Void, any Error>
     }
 
+    private struct Waiter {
+        let count: Int
+        let continuation: CheckedContinuation<Void, any Error>
+    }
+
     private struct State {
-        var now: Date
+        var start: Date
+        var instant = Instant(offset: .zero)
         var sleepers: [UUID: Sleeper] = [:]
+        var waiters: [UUID: Waiter] = [:]
         var cancelled: Set<UUID> = []
         var woken: [TimeInterval] = []
+
+        mutating func takeSatisfiedWaiters() -> [Waiter] {
+            let count = sleepers.count
+            let satisfied = waiters.filter { $0.value.count <= count }
+            for id in satisfied.keys { waiters.removeValue(forKey: id) }
+            return Array(satisfied.values)
+        }
     }
 
     private let state: Mutex<State>
+    var minimumResolution: Duration { .zero }
 
     init(start: Date) {
-        state = Mutex(State(now: start))
+        state = Mutex(State(start: start))
     }
 
-    func now() -> Date {
-        state.withLock { $0.now }
+    var now: Instant {
+        state.withLock { $0.instant }
     }
 
-    func sleep(_ duration: Duration) async throws {
-        let seconds = Double(duration.components.seconds) + Double(duration.components.attoseconds) / 1e18
+    private static func seconds(in duration: Duration) -> TimeInterval {
+        Double(duration.components.seconds) + Double(duration.components.attoseconds) / 1e18
+    }
+
+    func date() -> Date {
+        state.withLock { $0.start.addingTimeInterval(Self.seconds(in: $0.instant.offset)) }
+    }
+
+    func sleep(until deadline: Instant, tolerance: Duration? = nil) async throws {
         let id = UUID()
+        defer { state.withLock { _ = $0.cancelled.remove(id) } }
         try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
-                let wasCancelled = state.withLock { state in
-                    guard state.cancelled.remove(id) == nil else { return true }
-                    state.sleepers[id] = Sleeper(deadline: state.now.addingTimeInterval(seconds), seconds: seconds,
-                                                 continuation: continuation)
-                    return false
+                enum Start { case cancelled, due, waiting([Waiter]) }
+                let start = state.withLock { state -> Start in
+                    if state.cancelled.remove(id) != nil { return .cancelled }
+                    if deadline <= state.instant { return .due }
+                    let seconds = Self.seconds(in: state.instant.duration(to: deadline))
+                    state.sleepers[id] = Sleeper(deadline: deadline, seconds: seconds, continuation: continuation)
+                    return .waiting(state.takeSatisfiedWaiters())
                 }
-                if wasCancelled { continuation.resume(throwing: CancellationError()) }
+                switch start {
+                case .cancelled: continuation.resume(throwing: CancellationError())
+                case .due: continuation.resume()
+                case .waiting(let satisfied): for waiter in satisfied { waiter.continuation.resume() }
+                }
             }
         } onCancel: {
             let sleeper = state.withLock { state in
@@ -64,10 +101,40 @@ private final class TestClock: Sendable {
         state.withLock { $0.woken.contains { abs($0 - seconds) < 0.01 } }
     }
 
+    func waitForSleepers(_ count: Int) async throws {
+        let id = UUID()
+        defer { state.withLock { _ = $0.cancelled.remove(id) } }
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
+                enum Start { case cancelled, satisfied, waiting }
+                let start = state.withLock { state -> Start in
+                    if state.cancelled.remove(id) != nil { return .cancelled }
+                    if state.sleepers.count >= count { return .satisfied }
+                    state.waiters[id] = Waiter(count: count, continuation: continuation)
+                    return .waiting
+                }
+                switch start {
+                case .cancelled: continuation.resume(throwing: CancellationError())
+                case .satisfied: continuation.resume()
+                case .waiting: break
+                }
+            }
+        } onCancel: {
+            let waiter = state.withLock { state in
+                guard let waiter = state.waiters.removeValue(forKey: id) else {
+                    state.cancelled.insert(id)
+                    return Waiter?.none
+                }
+                return waiter
+            }
+            waiter?.continuation.resume(throwing: CancellationError())
+        }
+    }
+
     func advance(by seconds: TimeInterval) {
         let due = state.withLock { state in
-            state.now = state.now.addingTimeInterval(seconds)
-            let now = state.now
+            state.instant = state.instant.advanced(by: .seconds(seconds))
+            let now = state.instant
             let due = state.sleepers.filter { $0.value.deadline <= now }
             for id in due.keys { state.sleepers.removeValue(forKey: id) }
             state.woken += due.values.map(\.seconds)
@@ -182,6 +249,7 @@ private final class ManualFeed<Element: Sendable>: Sendable {
             return waiter
         }
         waiter?.resume(returning: element)
+        tripTestPulse.ping()
     }
 
     /// Ends the latest subscriber's stream once it has had everything sent before.
@@ -193,6 +261,7 @@ private final class ManualFeed<Element: Sendable>: Sendable {
             return feeds[last].waiter
         }
         waiter?.resume(returning: nil)
+        tripTestPulse.ping()
     }
 
     /// Waits until the latest subscriber has handled everything sent to it.
@@ -216,7 +285,7 @@ private final class ManualFeed<Element: Sendable>: Sendable {
                 switch next {
                 case .value(let element): continuation.resume(returning: element)
                 case .end: continuation.resume(returning: nil)
-                case .wait: break
+                case .wait: tripTestPulse.ping()
                 }
             }
         } onCancel: {
@@ -285,6 +354,7 @@ private actor RecordingEngine: AnnouncementEngineProtocol {
 
     func submit(_ event: AnnouncementEvent) async {
         submitted.append(event)
+        tripTestPulse.ping()
         let ready = countWaiters.filter { $0.count <= submitted.count }
         countWaiters.removeAll { $0.count <= submitted.count }
         ready.forEach { $0.continuation.resume() }
@@ -366,6 +436,7 @@ private actor ScriptedRouter: RoutingService {
             await withCheckedContinuation { pending.append($0) }
         }
         answered += 1
+        tripTestPulse.ping()
         return try result.get()
     }
 
@@ -390,6 +461,7 @@ private actor StateRecorder {
 
     func record(_ state: TripState) {
         latest = state
+        tripTestPulse.ping()
         let ready = waiters.filter { $0.predicate(state) }
         waiters.removeAll { $0.predicate(state) }
         ready.forEach { $0.continuation.resume(returning: state) }
@@ -406,9 +478,49 @@ private actor StateRecorder {
 
 // MARK: Harness
 
-/// Yields until `condition` holds, for effects that run after an await the test can't join.
+/// Shared wake-ups for `waitUntil`: fakes ping after each mutation so waiters re-check.
+private final class ConditionPulse: Sendable {
+    private struct State {
+        var generation = 0
+        var waiters: [CheckedContinuation<Void, Never>] = []
+    }
+
+    private let state = Mutex(State())
+
+    /// Sample before checking the condition so a ping between check and wait is not lost.
+    var generation: Int { state.withLock { $0.generation } }
+
+    func ping() {
+        let waiters = state.withLock { state in
+            state.generation += 1
+            defer { state.waiters = [] }
+            return state.waiters
+        }
+        waiters.forEach { $0.resume() }
+    }
+
+    /// Parks until `ping()` advances generation past `seen`, or returns immediately if it already has.
+    func wait(after seen: Int) async {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            let stale = state.withLock { state in
+                if state.generation != seen { return true }
+                state.waiters.append(continuation)
+                return false
+            }
+            if stale { continuation.resume() }
+        }
+    }
+}
+
+private let tripTestPulse = ConditionPulse()
+
+/// Parks until `condition` holds. Fakes must `tripTestPulse.ping()` after mutations.
 private func waitUntil(_ condition: () async -> Bool) async {
-    while await !condition() { await Task.yield() }
+    while true {
+        let seen = tripTestPulse.generation
+        if await condition() { return }
+        await tripTestPulse.wait(after: seen)
+    }
 }
 
 /// How a route with an unknown heading is set off on, from its "Walk north." or "Head east.".
@@ -459,6 +571,7 @@ private final class BackgroundRecorder: Sendable {
 
     func record(_ on: Bool) {
         calls.withLock { $0.append(on) }
+        tripTestPulse.ping()
     }
 
     var values: [Bool] { calls.withLock { $0 } }
@@ -492,7 +605,7 @@ private struct Harness {
         let route = try route ?? cornerRoute()
         self.route = route
         router = ScriptedRouter(reroutes)
-        savedTrips = savedTripsDirectory.map { [clock] in SavedTripStore(directory: $0, now: { clock.now() }) }
+        savedTrips = savedTripsDirectory.map { [clock] in SavedTripStore(directory: $0, now: { clock.date() }) }
         manager = TripManager(
             location: location, routing: router, announcements: engine,
             reports: reports,
@@ -502,8 +615,8 @@ private struct Harness {
             recorder: recorder,
             savedTrips: savedTrips,
             battery: battery.map { BatteryMonitor(battery: $0.reading, clock: $0.clock) },
-            now: { [clock] in clock.now() },
-            sleep: { [clock] in try await clock.sleep($0) }
+            now: { [clock] in clock.date() },
+            clock: clock
         )
         let stream = manager.tripStates()
         Task { [states] in
@@ -528,7 +641,7 @@ private struct Harness {
     @discardableResult
     func fix(_ coordinate: GeoCoordinate, accuracy: Double = 5, course: Double? = nil, speed: Double? = nil,
              timestamp: Date? = nil, source: LocationSource = .gps, then seconds: TimeInterval = 1) async -> TripState {
-        let time = timestamp ?? clock.now().addingTimeInterval(0.25)
+        let time = timestamp ?? clock.date().addingTimeInterval(0.25)
         location.yield(LocationSample(coordinate: coordinate, horizontalAccuracy: accuracy, timestamp: time,
                                       speed: speed ?? course.map { _ in 1.4 }, course: course, source: source),
                        toStream: location.streamCount - 1)
@@ -542,8 +655,8 @@ private struct Harness {
     }
 
     /// Lets a timer re-arm after `advance(by:)` woke it, so the next advance can't skip it.
-    func waitForSleepers(_ count: Int) async {
-        await waitUntil { clock.sleeperCount >= count }
+    func waitForSleepers(_ count: Int) async throws {
+        try await clock.waitForSleepers(count)
     }
 
     /// - Parameter course: The heading at each distance along, or none for fixes without one.
@@ -593,7 +706,7 @@ struct TripManagerTests {
         // nothing is spoken until VoiceOver has moved focus
         #expect(await harness.engine.submitted.isEmpty)
         // the start delay and the watchdog
-        await harness.waitForSleepers(2)
+        try await harness.waitForSleepers(2)
         harness.clock.advance(by: 0.75)
         let start = try #require(await harness.engine.waitForCount(1).first)
         #expect(start.text == "Starting directions to Library, about 160 metres. \(setOff)")
@@ -608,7 +721,7 @@ struct TripManagerTests {
         let distances = DistanceSettings(units: .metres)
         let harness = try Harness(distances: distances)
         await harness.start()
-        await harness.waitForSleepers(2)
+        try await harness.waitForSleepers(2)
         harness.clock.advance(by: 0.75)
         let start = try #require(await harness.engine.waitForCount(1).first)
         #expect(start.text == "Starting directions to Library, about 160 metres. \(setOff)")
@@ -769,7 +882,7 @@ struct TripManagerTests {
         // no fix for 20 s: the watchdog warns, and the speed cap allows the jump to 60 m. That fix brings the signal
         // back and a prepare together.
         for _ in 0..<4 {
-            await harness.waitForSleepers(1)
+            try await harness.waitForSleepers(1)
             harness.clock.advance(by: 5)
         }
         await harness.engine.waitForCount(2)
@@ -800,11 +913,11 @@ struct TripManagerTests {
         await harness.location.waitForTermination(ofStream: 0)
         await harness.states.waitFor { abs(($0.distanceRemaining ?? 0) - 160) < 0.01 }
         // the second trip's start delay and watchdog; the first trip's were cancelled
-        await harness.waitForSleepers(2)
+        try await harness.waitForSleepers(2)
 
         // a late fix on the first trip's stream goes nowhere
         harness.location.yield(LocationSample(coordinate: harness.point(80), horizontalAccuracy: 5,
-                                              timestamp: harness.clock.now()), toStream: 0)
+                                              timestamp: harness.clock.date()), toStream: 0)
         await harness.fix(harness.point(1.4))
         let state = try #require(await harness.states.current)
         #expect(abs((state.distanceRemaining ?? 0) - (160 - 1.4)) < 0.01)
@@ -916,7 +1029,7 @@ struct TripManagerTests {
         let harness = try Harness(route: route)
         await harness.start()
 
-        await harness.waitForSleepers(2)
+        try await harness.waitForSleepers(2)
         harness.clock.advance(by: 0.75)
 
         let start = try #require(await harness.engine.waitForCount(1).first)
@@ -931,7 +1044,7 @@ struct TripManagerTests {
         let harness = try Harness(route: route)
         await harness.start()
 
-        await harness.waitForSleepers(2)
+        try await harness.waitForSleepers(2)
         harness.clock.advance(by: 0.75)
 
         let start = try #require(await harness.engine.waitForCount(1).first)
@@ -985,9 +1098,9 @@ struct TripManagerTests {
         await harness.fix(harness.point(0), then: 0)
         // as in watchdogWarnsOfWeakSignalAndItsReturn: 10 s without a good fix is weak
         harness.clock.advance(by: 5)
-        await harness.waitForSleepers(1)
+        try await harness.waitForSleepers(1)
         await harness.fix(harness.point(1.4), accuracy: 40, then: 5)
-        await harness.waitForSleepers(1)
+        try await harness.waitForSleepers(1)
         harness.clock.advance(by: 5)
         await waitUntil { await harness.engine.texts.contains("Location signal is weak. Directions may be delayed.") }
 
@@ -1019,7 +1132,7 @@ struct TripManagerTests {
         await harness.start()
         await harness.walk(from: 0, to: 20)
         let latest = harness.point(walked20)
-        await harness.fix(harness.point(5), timestamp: harness.clock.now().addingTimeInterval(-3))
+        await harness.fix(harness.point(5), timestamp: harness.clock.date().addingTimeInterval(-3))
 
         await harness.manager.reroute()
         await harness.router.waitForRequests(1)
@@ -1139,10 +1252,10 @@ struct TripManagerTests {
         await harness.fix(harness.point(0), then: 0)
         // the watchdog checks every 5 s; 10 s without a good fix is weak
         harness.clock.advance(by: 5)
-        await harness.waitForSleepers(1)
+        try await harness.waitForSleepers(1)
         await harness.fix(harness.point(1.4), accuracy: 40, then: 5)
         // the last good fix was a quarter second into the trip, so the check at 15 s is the first past 10 s
-        await harness.waitForSleepers(1)
+        try await harness.waitForSleepers(1)
         harness.clock.advance(by: 5)
         let warned = await harness.engine.waitForCount(2)
         let weak = try #require(warned.last)
@@ -1293,7 +1406,7 @@ struct TripManagerTests {
         // 30 s without a fix: the watchdog warns, and the speed cap allows the jump to 92.4 m. That fix brings the
         // signal back and the turn cue together.
         for _ in 0..<6 {
-            await harness.waitForSleepers(1)
+            try await harness.waitForSleepers(1)
             harness.clock.advance(by: 5)
         }
         await harness.engine.waitForCount(2)
@@ -1640,7 +1753,7 @@ struct TripManagerDirectionTests {
     func startSaysWhereThePathIsAndTheNearFirstTurn(_ direction: RelativeDirection, _ path: String) async throws {
         let harness = try Harness(route: try shortFirstLegRoute())
         await harness.start()
-        await harness.waitForSleepers(2)
+        try await harness.waitForSleepers(2)
         // the path runs north from here
         await harness.fix(harness.point(0), course: heading(withNorth: direction))
         let start = try #require(await harness.engine.waitForCount(1).first)
@@ -1652,7 +1765,7 @@ struct TripManagerDirectionTests {
     func startWithAnUnknownHeadingSaysTheFirstInstruction() async throws {
         let harness = try Harness(route: try shortFirstLegRoute())
         await harness.start()
-        await harness.waitForSleepers(2)
+        try await harness.waitForSleepers(2)
         await harness.fix(harness.point(0))
         let start = try #require(await harness.engine.waitForCount(1).first)
         #expect(start.text == "Starting directions to Library, about 90 metres. \(setOff)"
@@ -1663,10 +1776,10 @@ struct TripManagerDirectionTests {
     func startBeforeAnyFixUsesTheCompassFromTheRouteStart() async throws {
         let harness = try Harness()
         await harness.start()
-        await harness.waitForSleepers(2)
+        try await harness.waitForSleepers(2)
         // standing still, facing south
         harness.location.headings.yield(HeadingSample(trueHeading: 180, magneticHeading: 184, accuracy: 10,
-                                                      timestamp: harness.clock.now()))
+                                                      timestamp: harness.clock.date()))
         await harness.location.headings.waitUntilHandled()
         harness.clock.advance(by: 0.75)
         let start = try #require(await harness.engine.waitForCount(1).first)
@@ -1678,12 +1791,12 @@ struct TripManagerDirectionTests {
     func startUsesTheARHeadingOverTheCompassStandingStill() async throws {
         let harness = try Harness()
         await harness.start()
-        await harness.waitForSleepers(2)
+        try await harness.waitForSleepers(2)
         // the compass says north, but the camera, matched to street imagery, faces south
         harness.location.headings.yield(HeadingSample(trueHeading: 0, magneticHeading: 4, accuracy: 10,
-                                                      timestamp: harness.clock.now()))
+                                                      timestamp: harness.clock.date()))
         harness.location.headings.yield(HeadingSample(trueHeading: 180, magneticHeading: 180, accuracy: 5,
-                                                      timestamp: harness.clock.now(), source: .ar))
+                                                      timestamp: harness.clock.date(), source: .ar))
         await harness.location.headings.waitUntilHandled()
         // standing at the start, with the trip's position from AR and a speed from fresh GPS
         await harness.fix(harness.point(0), speed: 0.2, source: .ar)
@@ -1695,10 +1808,10 @@ struct TripManagerDirectionTests {
     func startSaysWhereThePathIsFromTheCourseWhenTheCameraPointsAside() async throws {
         let harness = try Harness(route: try shortFirstLegRoute())
         await harness.start()
-        await harness.waitForSleepers(2)
+        try await harness.waitForSleepers(2)
         // walking north up the path on AR, the camera pointed at a building on the right
         harness.location.headings.yield(HeadingSample(trueHeading: 90, magneticHeading: 90, accuracy: 5,
-                                                      timestamp: harness.clock.now(), source: .ar))
+                                                      timestamp: harness.clock.date(), source: .ar))
         await harness.location.headings.waitUntilHandled()
         await harness.fix(harness.point(0), course: 0, source: .ar)
         let start = try #require(await harness.engine.waitForCount(1).first)
@@ -1795,7 +1908,7 @@ struct TripManagerDirectionTests {
         let corner = harness.route.coordinates[1]
         for metres in TripWalk.distances(from: 1, to: 25) {
             harness.location.headings.yield(HeadingSample(trueHeading: 90, magneticHeading: 90, accuracy: 5,
-                                                          timestamp: harness.clock.now(), source: .ar))
+                                                          timestamp: harness.clock.date(), source: .ar))
             await harness.location.headings.waitUntilHandled()
             await harness.fix(TripWalk.destination(from: corner, bearing: 0, distance: metres), course: 0,
                               source: .ar)
@@ -1817,10 +1930,10 @@ struct TripManagerDirectionTests {
     func startSaysWhereThePathIsOnlyFromAPreciseFix(_ accuracy: Double, _ expected: String) async throws {
         let harness = try Harness(route: try shortFirstLegRoute())
         await harness.start()
-        await harness.waitForSleepers(2)
+        try await harness.waitForSleepers(2)
         // standing still, facing south
         harness.location.headings.yield(HeadingSample(trueHeading: 180, magneticHeading: 184, accuracy: 10,
-                                                      timestamp: harness.clock.now()))
+                                                      timestamp: harness.clock.date()))
         await harness.location.headings.waitUntilHandled()
         // a metre off the path, so the point 20 m on is clearly not nearer than twice the accuracy
         await harness.fix(harness.point(0, lateral: 1), accuracy: accuracy)
@@ -1850,12 +1963,12 @@ struct TripManagerDirectionTests {
     func aLateFixDoesNotReplaceANewerOne() async throws {
         let harness = try Harness(route: try shortFirstLegRoute())
         await harness.start()
-        await harness.waitForSleepers(2)
+        try await harness.waitForSleepers(2)
         // standing still, facing south, with the path behind
         harness.location.headings.yield(HeadingSample(trueHeading: 180, magneticHeading: 184, accuracy: 10,
-                                                      timestamp: harness.clock.now()))
+                                                      timestamp: harness.clock.date()))
         await harness.location.headings.waitUntilHandled()
-        let now = harness.clock.now()
+        let now = harness.clock.date()
         await harness.fix(harness.point(0, lateral: 1), timestamp: now, then: 0)
         // older fixes arriving late, still recent enough to use: a rough one, then a precise one 40 m north, past
         // the corner, with the path ahead
@@ -1878,13 +1991,13 @@ struct TripManagerDirectionTests {
     func directionsNeedARecentFix(_ age: Double, _ expected: String) async throws {
         let harness = try Harness(route: try shortFirstLegRoute())
         await harness.start()
-        await harness.waitForSleepers(2)
+        try await harness.waitForSleepers(2)
         harness.location.headings.yield(HeadingSample(trueHeading: 180, magneticHeading: 184, accuracy: 10,
-                                                      timestamp: harness.clock.now()))
+                                                      timestamp: harness.clock.date()))
         await harness.location.headings.waitUntilHandled()
         // the start is spoken 0.75 s on, when the fix is that much older again
         await harness.fix(harness.point(0, lateral: 1),
-                          timestamp: harness.clock.now().addingTimeInterval(0.75 - age), then: 0)
+                          timestamp: harness.clock.date().addingTimeInterval(0.75 - age), then: 0)
         harness.clock.advance(by: 0.75)
         let start = try #require(await harness.engine.waitForCount(1).first)
         #expect(start.text == expected)
@@ -1900,7 +2013,7 @@ struct TripManagerDirectionTests {
         ], estimatedDuration: 25)
         let harness = try Harness(route: route)
         await harness.start()
-        await harness.waitForSleepers(2)
+        try await harness.waitForSleepers(2)
         await harness.fix(harness.point(0), course: 0)
         let announcement = try #require(await harness.engine.waitForCount(1).first)
         #expect(announcement.text == "Starting directions to Library, about 30 metres. The path is ahead.")
@@ -1959,10 +2072,10 @@ struct TripManagerDepartureTests {
     func startNamesTheStreetWithoutACompassDirection(_ facingNorth: Bool, _ expected: String) async throws {
         let harness = try Harness(route: try namedCornerRoute())
         await harness.start()
-        await harness.waitForSleepers(2)
+        try await harness.waitForSleepers(2)
         if facingNorth {
             harness.location.headings.yield(HeadingSample(trueHeading: 0, magneticHeading: 4, accuracy: 10,
-                                                          timestamp: harness.clock.now()))
+                                                          timestamp: harness.clock.date()))
             await harness.location.headings.waitUntilHandled()
         }
         harness.clock.advance(by: 0.75)
@@ -1996,7 +2109,7 @@ struct TripManagerDepartureTests {
                                   reroutes: [.success(try namedEastRoute(from: harness0Origin))])
         let states = StateLog(harness.manager)
         await harness.start()
-        await harness.waitForSleepers(2)
+        try await harness.waitForSleepers(2)
         harness.clock.advance(by: 0.75)
         await harness.engine.waitForCount(1)
         await harness.walk(from: 0, to: 50, course: course.map { _ in { _ in 0 } })
@@ -2029,7 +2142,7 @@ struct TripManagerBatteryTests {
     /// Starts the trip and moves past the start delay, then waits for the first battery check to finish.
     private func startPastTheDelay(_ harness: Harness, batteryClock: ManualClock) async throws {
         await harness.start()
-        await harness.waitForSleepers(2)
+        try await harness.waitForSleepers(2)
         harness.clock.advance(by: 0.75)
         try await batteryClock.waitForSleepers(1)
     }
@@ -2040,7 +2153,7 @@ struct TripManagerBatteryTests {
         let battery = FakeBattery(level: 0.15)
         let harness = try Harness(battery: (battery, clock))
         await harness.start()
-        await harness.waitForSleepers(2)
+        try await harness.waitForSleepers(2)
         // VoiceOver's focus is still moving
         #expect(battery.reads == 0)
 
@@ -2375,7 +2488,7 @@ struct TripManagerResumeTests {
     func theFirstFixPlacesAUserWalkingOnMidRoute() async throws {
         let harness = try Harness(route: try longStraightRoute())
         await harness.resume(atStep: 1)
-        await harness.waitForSleepers(2)
+        try await harness.waitForSleepers(2)
 
         let placed = await harness.fix(harness.point(300))
         #expect(abs(try #require(placed.distanceRemaining) - 160) < 1)
@@ -2400,7 +2513,7 @@ struct TripManagerResumeTests {
     func aUserStandingStillMidRouteStaysPlaced() async throws {
         let harness = try Harness(route: try longStraightRoute())
         await harness.resume(atStep: 1)
-        await harness.waitForSleepers(2)
+        try await harness.waitForSleepers(2)
 
         for _ in 0..<15 { await harness.fix(harness.point(300)) }
         let state = try #require(await harness.states.current)
@@ -2417,7 +2530,7 @@ struct TripManagerResumeTests {
     func aUserFarFromTheRouteIsFoundOffRouteAndRerouted() async throws {
         let harness = try Harness(route: try longStraightRoute())
         await harness.resume(atStep: 1)
-        await harness.waitForSleepers(2)
+        try await harness.waitForSleepers(2)
 
         await harness.fix(harness.point(300, lateral: 80))
         #expect(await harness.engine.waitForCount(1).first?.text == "Resuming directions to Library.")
@@ -2437,7 +2550,7 @@ struct TripManagerResumeTests {
     func pausingBeforeTheFirstFixStillPlacesTheUser(_ delayPassesWhilePaused: Bool) async throws {
         let harness = try Harness(route: try longStraightRoute())
         await harness.resume(atStep: 1)
-        await harness.waitForSleepers(2)
+        try await harness.waitForSleepers(2)
         await harness.manager.pauseTrip()
         if delayPassesWhilePaused { harness.clock.advance(by: 1) }
         await harness.manager.resumeTrip()
@@ -2514,7 +2627,7 @@ struct TripManagerPreferencesTests {
     func aResumedTripReroutesWithItsPreferences() async throws {
         let harness = try Harness(route: try longStraightRoute())
         await harness.resume(atStep: 1, preferences: stepFree)
-        await harness.waitForSleepers(2)
+        try await harness.waitForSleepers(2)
 
         for along in TripWalk.distances(from: 300, to: 330) {
             await harness.fix(harness.point(along, lateral: 80))
@@ -2566,7 +2679,7 @@ struct TripManagerUnhonouredPreferenceTests {
     private func startText(_ kinds: [ManeuverKind], preferences: RoutePreferences) async throws -> String {
         let harness = try Harness(route: try cornerRoute(with: kinds))
         await harness.start(preferences: preferences)
-        await harness.waitForSleepers(2)
+        try await harness.waitForSleepers(2)
         harness.clock.advance(by: 0.75)
         return try #require(await harness.engine.waitForCount(1).first).text
     }
@@ -2632,7 +2745,7 @@ struct TripManagerUnhonouredPreferenceTests {
                                         estimatedDuration: straight.estimatedDuration)
         let harness = try Harness(route: route)
         await harness.resume(atStep: 1, preferences: stepFree)
-        await harness.waitForSleepers(2)
+        try await harness.waitForSleepers(2)
 
         await harness.fix(harness.point(300))
 
@@ -2697,7 +2810,7 @@ struct TripManagerReportTests {
         await harness.start()
         await harness.walk(from: 0, to: 20)
         var ended = report("ended", at: harness.point(60))
-        ended.expiresAt = harness.clock.now()
+        ended.expiresAt = harness.clock.date()
 
         await harness.reports.publish([ended])
         let live = report("live", at: harness.point(60))
@@ -3038,9 +3151,9 @@ struct TripManagerReportTests {
         await harness.fix(harness.point(0), then: 0)
         // as in watchdogWarnsOfWeakSignalAndItsReturn: 10 s without a good fix is weak
         harness.clock.advance(by: 5)
-        await harness.waitForSleepers(1)
+        try await harness.waitForSleepers(1)
         await harness.fix(harness.point(1.4), accuracy: 40, then: 5)
-        await harness.waitForSleepers(1)
+        try await harness.waitForSleepers(1)
         harness.clock.advance(by: 5)
         await waitUntil { await harness.engine.texts.contains("Location signal is weak. Directions may be delayed.") }
 
@@ -3104,7 +3217,7 @@ struct TripManagerReportTests {
 
         await harness.reports.finish()
         // the watchdog and the wait
-        await harness.waitForSleepers(2)
+        try await harness.waitForSleepers(2)
         harness.clock.advance(by: 4.9)
         #expect(harness.reports.subscriptionCount == 1)
         harness.clock.advance(by: 0.1)
@@ -3112,9 +3225,9 @@ struct TripManagerReportTests {
 
         // ended again with nothing sent: longer
         await harness.reports.finish()
-        await harness.waitForSleepers(2)
+        try await harness.waitForSleepers(2)
         harness.clock.advance(by: 14.9)
-        await harness.waitForSleepers(2)
+        try await harness.waitForSleepers(2)
         #expect(harness.reports.subscriptionCount == 2)
         harness.clock.advance(by: 0.1)
         await harness.reports.waitForSubscriptions(3)
@@ -3123,7 +3236,7 @@ struct TripManagerReportTests {
         // a snapshot shows the stream works, so the wait starts short again
         await harness.reports.publish([])
         await harness.reports.finish()
-        await harness.waitForSleepers(2)
+        try await harness.waitForSleepers(2)
         harness.clock.advance(by: 5)
         await harness.reports.waitForSubscriptions(4)
     }
@@ -3156,7 +3269,7 @@ struct TripManagerReportTests {
         let beside = report("beside", at: harness.point(50, lateral: -40))
         let far = report("far", at: harness.point(50, lateral: -200))
         var ended = report("ended", at: harness.point(60))
-        ended.expiresAt = harness.clock.now()
+        ended.expiresAt = harness.clock.date()
 
         await harness.reports.publish([own, beside, far, ended])
 
@@ -3254,7 +3367,7 @@ struct TripManagerReportQuestionTests {
 
         // up to it and a step beyond: passed, but not yet by more than GPS jitter
         await harness.walk(from: 0, to: 32)
-        let atReport = harness.clock.now()
+        let atReport = harness.clock.date()
         await harness.walk(from: 32, to: 45)
 
         let asked = await questions.waitForCount(1)
@@ -3322,7 +3435,7 @@ struct TripManagerReportQuestionTests {
         let (harness, questions) = try await harness(passing: [byTheCrossing], crossings: [crossing])
 
         await harness.walk(from: 0, to: 54)
-        let atCrossing = harness.clock.now()
+        let atCrossing = harness.clock.date()
         await harness.walk(from: 54, to: 62)
 
         let asked = await questions.waitForCount(1)
@@ -3356,7 +3469,7 @@ struct TripManagerReportQuestionTests {
         await harness.walk(from: 0, to: 29)
         await harness.manager.pauseTrip()
         await harness.walk(from: 29, to: 40)
-        let resumedAt = harness.clock.now()
+        let resumedAt = harness.clock.date()
         await harness.manager.resumeTrip()
         await harness.walk(from: 40, to: 42)
 
@@ -3372,7 +3485,7 @@ struct TripManagerReportQuestionTests {
         let (harness, questions) = try await harness(passing: [byTheTurn], route: route)
 
         await harness.walk(from: 0, to: 99)
-        let atTurn = harness.clock.now()
+        let atTurn = harness.clock.date()
         await harness.walk(from: 99, to: 115)
 
         let asked = await questions.waitForCount(1)
@@ -3418,7 +3531,7 @@ struct TripManagerReportQuestionTests {
 
         let nextTrip = QuestionRecorder()
         nextTrip.listen(to: harness.manager)
-        let restartedAt = harness.clock.now()
+        let restartedAt = harness.clock.date()
         await harness.start()
         await harness.reports.publish([passed])
         await harness.walk(from: 0, to: 45)

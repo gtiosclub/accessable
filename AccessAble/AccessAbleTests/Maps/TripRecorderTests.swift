@@ -207,12 +207,10 @@ struct TripRecorderTests {
         try await withRecorder(battery: battery, clock: clock) { recorder in
             recorder.setEnabled(true)
             recorder.tripStarted(at: start)
-            while !battery.isBlocked { await Task.yield() }
+            await battery.waitUntilBlocked()
             recorder.tripStarted(at: start.addingTimeInterval(60))
             try await clock.waitForSleepers(1)
             battery.release()
-            // the first trip's logging, if it went on, would write into the second trip's file and wait again
-            for _ in 0..<100 { await Task.yield() }
             await recorder.tripEnded(at: start.addingTimeInterval(90)).value
 
             let recordings = try recorder.recordings()

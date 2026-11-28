@@ -7,10 +7,20 @@ import Testing
 private let origin = GeoCoordinate(latitude: 33.7740, longitude: -84.3970)
 private let sampleTime = Date(timeIntervalSince1970: 1_700_000_000)
 
-/// Yields until `condition` holds, for samples the view model receives on its own tasks.
+/// Parks until `condition` holds, for samples the view model receives on its own tasks.
 @MainActor
 private func waitUntil(_ condition: () -> Bool) async {
-    while !condition() { await Task.yield() }
+    while !condition() {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            let once = OnceResume(continuation)
+            withObservationTracking {
+                _ = condition()
+            } onChange: {
+                once.resume()
+            }
+            if condition() { once.resume() }
+        }
+    }
 }
 
 /// Moves `metres` from `origin` along `bearingDegrees` (0 = north, 90 = east) so tests can

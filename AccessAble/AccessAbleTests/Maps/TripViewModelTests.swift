@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 import Synchronization
 import Testing
 @testable import AccessAble
@@ -178,9 +179,20 @@ private actor CountingRouting: RoutingService {
 /// Keeps what is submitted.
 private actor SubmittedAnnouncements: AnnouncementEngineProtocol {
     private(set) var texts: [String] = []
+    private var nonEmptyWaiters: [CheckedContinuation<Void, Never>] = []
 
     func submit(_ event: AnnouncementEvent) async {
         texts.append(event.text)
+        if !texts.isEmpty {
+            let waiters = nonEmptyWaiters
+            nonEmptyWaiters = []
+            waiters.forEach { $0.resume() }
+        }
+    }
+
+    func waitForAnnouncement() async {
+        guard texts.isEmpty else { return }
+        await withCheckedContinuation { nonEmptyWaiters.append($0) }
     }
 
     nonisolated func deliveredEvents() -> AsyncStream<AnnouncementEvent> {
@@ -278,7 +290,17 @@ private final class TripScreen {
     }
 
     func until(_ condition: () -> Bool) async {
-        while !condition() { await Task.yield() }
+        while !condition() {
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                let once = OnceResume(continuation)
+                withObservationTracking {
+                    _ = condition()
+                } onChange: {
+                    once.resume()
+                }
+                if condition() { once.resume() }
+            }
+        }
     }
 }
 
@@ -495,7 +517,7 @@ struct TripStartTests {
         await screen.plan()
 
         // submitted just after the route lands
-        while await screen.announcements.texts.isEmpty { await Task.yield() }
+        await screen.announcements.waitForAnnouncement()
         #expect(await screen.announcements.texts == ["A reported obstacle is on this route."])
         screen.stop()
     }
@@ -507,7 +529,7 @@ struct TripStartTests {
                                          createdAt: .now, expiresAt: .now.addingTimeInterval(3600))]
         let screen = TripScreen(route: route)
         await screen.plan()
-        while await screen.announcements.texts.isEmpty { await Task.yield() }
+        await screen.announcements.waitForAnnouncement()
         screen.advance(by: 121)
 
         await screen.viewModel.startTrip()
@@ -524,7 +546,7 @@ struct TripStartTests {
         let screen = TripScreen(route: route)
         await screen.plan()
 
-        while await screen.announcements.texts.isEmpty { await Task.yield() }
+        await screen.announcements.waitForAnnouncement()
         #expect(await screen.announcements.texts == [RouteSource.backupNotice])
         screen.stop()
     }
@@ -535,7 +557,7 @@ struct TripStartTests {
         route.source = .appleMaps
         let screen = TripScreen(route: route)
         await screen.plan()
-        while await screen.announcements.texts.isEmpty { await Task.yield() }
+        await screen.announcements.waitForAnnouncement()
         screen.advance(by: 121)
 
         await screen.viewModel.startTrip()
@@ -553,7 +575,7 @@ struct TripStartTests {
         screen.preferences.update(stepFree)
         await screen.plan()
 
-        while await screen.announcements.texts.isEmpty { await Task.yield() }
+        await screen.announcements.waitForAnnouncement()
         #expect(await screen.routing.options == [stepFree.routeOptions])
         #expect(await screen.announcements.texts == [RouteSource.backupNotice])
         screen.stop()

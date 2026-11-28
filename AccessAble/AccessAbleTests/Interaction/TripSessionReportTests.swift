@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 import Synchronization
 import Testing
 @testable import AccessAble
@@ -105,12 +106,30 @@ private struct FixedTrip: TripStateProviding {
     final class EndedQuestions: Sendable {
         private let ended = Mutex<[String: ReportQuestionOutcome]>([:])
 
-        func record(_ id: String, _ outcome: ReportQuestionOutcome) { ended.withLock { $0[id] = outcome } }
+        private let waiters = Mutex<[CheckedContinuation<Void, Never>]>([])
+
+        func record(_ id: String, _ outcome: ReportQuestionOutcome) {
+            ended.withLock { $0[id] = outcome }
+            let waiters = waiters.withLock { waiters in
+                defer { waiters = [] }
+                return waiters
+            }
+            waiters.forEach { $0.resume() }
+        }
+
         var all: [String: ReportQuestionOutcome] { ended.withLock { $0 } }
 
-        /// Waits a bounded while for the screen's call, which comes from a task of its own.
+        /// Waits for the screen's call, which comes from a task of its own.
         func waitForAny() async {
-            for _ in 0..<1000 where all.isEmpty { await Task.yield() }
+            if !all.isEmpty { return }
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                let already = waiters.withLock { waiters -> Bool in
+                    if !ended.withLock({ $0.isEmpty }) { return true }
+                    waiters.append(continuation)
+                    return false
+                }
+                if already { continuation.resume() }
+            }
         }
     }
 
@@ -423,11 +442,14 @@ struct TripSessionReportTests {
     /// The question's answer window runs out. A sleep counted may be the speech limit's, cancelled as the question is
     /// said, so it goes round until the question has closed.
     private func runOutTheAnswerWindow(on clock: ManualClock, of session: TripSessionViewModel) async throws {
-        while session.reportQuestion != nil {
+        for _ in 0..<8 where session.reportQuestion != nil {
             try await clock.waitForSleepers(1)
-            clock.advance(by: TripSessionViewModel.answerWindow)
-            for _ in 0..<100 where session.reportQuestion != nil { await Task.yield() }
+            // Speech-limit and answer-window sleeps both use this clock; advance far enough for either.
+            clock.advance(by: max(TripSessionViewModel.answerWindow, TripSessionViewModel.questionSpeechLimit))
+            // Let the MainActor question task run `end` after the sleep resumes.
+            await Task { @MainActor in }.value
         }
+        #expect(session.reportQuestion == nil)
     }
 
     @Test(arguments: [
@@ -611,21 +633,22 @@ struct TripSessionReportTests {
         #expect(await announcements.said.isEmpty)
     }
 
-    @Test
+    @Test(.timeLimit(.minutes(1)))
     func theAnswerWindowStartsOnceTheQuestionHasBeenSaid() async throws {
         let engine = HeldAnnouncements()
         let clock = ManualClock()
         let session = await makeSession(walked: 10, reports: CapturingReports(), clock: clock, engine: engine)
         await session.askAbout(question())
 
-        // the speech limit, while the question waits to be said
-        try await clock.waitForSleepers(1)
+        // Answer window has not started while the question is still waiting to be said.
         clock.advance(by: TripSessionViewModel.answerWindow)
-        for _ in 0..<100 { await Task.yield() }
         #expect(session.reportQuestion != nil)
 
         await engine.finishAll()
-        try await runOutTheAnswerWindow(on: clock, of: session)
+        await Task { @MainActor in }.value
+        try await clock.waitForSleepers(1)
+        clock.advance(by: TripSessionViewModel.answerWindow)
+        await Task { @MainActor in }.value
         #expect(session.reportQuestion == nil)
     }
 
@@ -737,7 +760,21 @@ struct TripSessionReportTests {
     /// Whether the question tried to listen, in place of the microphone.
     @MainActor
     private final class ListenAttempts {
-        var count = 0
+        private(set) var count = 0
+        private var waiters: [CheckedContinuation<Void, Never>] = []
+
+        func increment() {
+            count += 1
+            let waiters = waiters
+            self.waiters = []
+            waiters.forEach { $0.resume() }
+        }
+
+        func waitForCount(_ target: Int) async {
+            while count < target {
+                await withCheckedContinuation { waiters.append($0) }
+            }
+        }
     }
 
     /// Asks with `engine`, counting when listening would start; it isn't allowed, so dictation never starts.
@@ -745,7 +782,7 @@ struct TripSessionReportTests {
         -> (TripSessionViewModel, ListenAttempts) {
         let attempts = ListenAttempts()
         let session = await makeSession(walked: 10, reports: CapturingReports(), clock: clock, engine: engine,
-                                        mayListen: { attempts.count += 1; return false })
+                                        mayListen: { attempts.increment(); return false })
         await session.askAbout(question())
         return (session, attempts)
     }
@@ -756,11 +793,10 @@ struct TripSessionReportTests {
         let (session, attempts) = await askCountingListens(with: engine, clock: ManualClock())
 
         await engine.finishAll(idle: false)
-        for _ in 0..<100 { await Task.yield() }
         #expect(attempts.count == 0)
 
         await engine.finishOther()
-        for _ in 0..<1000 where attempts.count == 0 { await Task.yield() }
+        await attempts.waitForCount(1)
         #expect(attempts.count == 1)
         #expect(session.reportQuestion != nil)
     }

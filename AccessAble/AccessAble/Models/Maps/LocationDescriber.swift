@@ -19,16 +19,19 @@ actor LocationDescriber: LocationContextProviding {
 
     private let location: any LocationProvider
     private let distances: DistanceSettings
+    private let clock: any Clock<Duration>
     private var cached: (text: String, at: Date)?
 
     init(
         location: any LocationProvider,
         distances: DistanceSettings = DistanceSettings(units: .metres),
-        fixTimeout: Duration = .seconds(8)
+        fixTimeout: Duration = .seconds(8),
+        clock: any Clock<Duration> = ContinuousClock()
     ) {
         self.location = location
         self.distances = distances
         self.fixTimeout = fixTimeout
+        self.clock = clock
     }
 
     func currentLocationDescription() async -> String? {
@@ -48,8 +51,8 @@ actor LocationDescriber: LocationContextProviding {
                 }
                 return nil
             }
-            group.addTask { [fixTimeout] in
-                try? await Task.sleep(for: fixTimeout)
+            group.addTask { [fixTimeout, clock] in
+                try? await clock.sleep(for: fixTimeout)
                 return nil
             }
             let first = await group.next() ?? nil

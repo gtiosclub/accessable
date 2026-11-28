@@ -37,7 +37,7 @@ actor TripManager: TripStateProviding {
     /// they wait for the start announcement and are recorded.
     private let battery: BatteryMonitor?
     private let now: @Sendable () -> Date
-    private let sleep: @Sendable (Duration) async throws -> Void
+    private let clock: any Clock<Duration>
 
     /// Bumped by `startTrip` and `endTrip`; a task from an older trip stops at its next check.
     private var generation = 0
@@ -185,7 +185,7 @@ actor TripManager: TripStateProviding {
         savedTrips: SavedTripStore? = nil,
         battery: BatteryMonitor? = nil,
         now: @escaping @Sendable () -> Date = { .now },
-        sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
+        clock: any Clock<Duration> = ContinuousClock()
     ) {
         self.location = location
         self.routing = routing
@@ -200,7 +200,7 @@ actor TripManager: TripStateProviding {
         self.savedTrips = savedTrips
         self.battery = battery
         self.now = now
-        self.sleep = sleep
+        self.clock = clock
         states.send(TripState(phase: .planning, updatedAt: now()))
     }
 
@@ -634,7 +634,7 @@ actor TripManager: TripStateProviding {
                 let delay = Self.reportRetryDelays[min(retries, Self.reportRetryDelays.count - 1)]
                 retries += 1
                 log.notice("Report stream ended; listening again in \(String(describing: delay), privacy: .public)")
-                do { try await self.sleep(delay) } catch { return }
+                do { try await self.clock.sleep(for: delay) } catch { return }
             }
         }
     }
@@ -925,7 +925,7 @@ actor TripManager: TripStateProviding {
     // MARK: Timed announcements
 
     private func announceStart(generation: Int) async {
-        do { try await sleep(Self.startDelay) } catch { return }
+        do { try await clock.sleep(for: Self.startDelay) } catch { return }
         guard self.generation == generation else { return }
         if phase == .active, let route, let destination {
             if tracker?.placement != nil {
@@ -981,7 +981,7 @@ actor TripManager: TripStateProviding {
     /// Clock-based rather than fix-based, so it notices when fixes stop arriving at all.
     private func watchSignal(generation: Int) async {
         while true {
-            do { try await sleep(Self.watchdogInterval) } catch { return }
+            do { try await clock.sleep(for: Self.watchdogInterval) } catch { return }
             guard self.generation == generation else { return }
             let time = now()
             guard phase == .active, !isSignalWeak, time.timeIntervalSince(tripStartedAt) >= Self.watchdogGrace,
@@ -995,7 +995,7 @@ actor TripManager: TripStateProviding {
     private func scheduleCueCheck(step: Int, id: UUID, after lifetime: TimeInterval, generation: Int) {
         let version = routeVersion
         cueChecks.append(Task {
-            do { try await self.sleep(.seconds(lifetime)) } catch { return }
+            do { try await self.clock.sleep(for: .seconds(lifetime)) } catch { return }
             await self.recheckCue(step: step, id: id, generation: generation, version: version)
         })
     }

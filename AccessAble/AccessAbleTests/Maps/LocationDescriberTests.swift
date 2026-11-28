@@ -44,14 +44,30 @@ private struct RoughFixLocationProvider: LocationProvider {
 
 struct LocationDescriberTests {
     @Test
-    func givesUpWhenNoFixComes() async {
-        let describer = LocationDescriber(location: NoFixLocationProvider(), fixTimeout: .milliseconds(100))
-        #expect(await describer.currentLocationDescription() == nil)
+    func givesUpWhenNoFixComes() async throws {
+        let clock = ManualClock()
+        let describer = LocationDescriber(
+            location: NoFixLocationProvider(),
+            fixTimeout: .milliseconds(100),
+            clock: clock
+        )
+        async let description = describer.currentLocationDescription()
+        try await clock.waitForSleepers(1)
+        clock.advance(by: .milliseconds(100))
+        #expect(await description == nil)
     }
 
     @Test
-    func roughFixesDontNameAStreet() async {
-        let describer = LocationDescriber(location: RoughFixLocationProvider(), fixTimeout: .milliseconds(100))
-        #expect(await describer.currentLocationDescription() == nil)
+    func roughFixesDontNameAStreet() async throws {
+        let clock = ManualClock()
+        let describer = LocationDescriber(
+            location: RoughFixLocationProvider(),
+            fixTimeout: .milliseconds(100),
+            clock: clock
+        )
+        async let description = describer.currentLocationDescription()
+        try await clock.waitForSleepers(1)
+        clock.advance(by: .milliseconds(100))
+        #expect(await description == nil)
     }
 }
