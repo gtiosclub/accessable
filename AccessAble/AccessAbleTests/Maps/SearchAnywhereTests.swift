@@ -208,6 +208,7 @@ struct SearchAnywhereTests {
         let request = LiveMapKitAutocompleter.request(for: suggestion, completion: nil)
 
         #expect(request.naturalLanguageQuery == "Clough Undergraduate Learning Commons Atlanta, GA")
+        #expect(request.resultTypes == [.address, .pointOfInterest])
     }
 
     @Test

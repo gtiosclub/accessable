@@ -249,14 +249,15 @@ final class LiveMapKitAutocompleter: NSObject, MapKitAutocompleting, MKLocalSear
         request.regionPriority = .default
     }
 
-    /// Uses the completion MapKit gave for `suggestion`; without one (replaced by a newer query or a failed
-    /// refresh), searches for the suggestion's own text.
+    /// Uses the completion MapKit gave for `suggestion`; without one (cleared by a newer query or `cancel()`),
+    /// searches for the suggestion's own text, for the same kinds of result the completer offers.
     static func request(for suggestion: SearchSuggestion, completion: MKLocalSearchCompletion?) -> MKLocalSearch.Request {
         if let completion {
             return MKLocalSearch.Request(completion: completion)
         }
         let request = MKLocalSearch.Request()
         request.naturalLanguageQuery = [suggestion.title, suggestion.subtitle].filter { !$0.isEmpty }.joined(separator: " ")
+        request.resultTypes = [.address, .pointOfInterest]
         return request
     }
 
@@ -303,7 +304,11 @@ final class LiveMapKitAutocompleter: NSObject, MapKitAutocompleting, MKLocalSear
         if let cached = resolvedDestinations[suggestion.id] {
             return cached
         }
-        let request = Self.request(for: suggestion, completion: completions[suggestion.id])
+        let completion = completions[suggestion.id]
+        if completion == nil {
+            log.info("No completion for a chosen suggestion; searching its text instead")
+        }
+        let request = Self.request(for: suggestion, completion: completion)
         Self.configure(request, region: region)
         let response: MKLocalSearch.Response
         do {
