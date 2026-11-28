@@ -65,6 +65,7 @@ final class PlaceSearchViewModel {
 
     @ObservationIgnored private let services: AppServices?
     @ObservationIgnored private let now: () -> Date
+    @ObservationIgnored private let clock: any Clock<Duration>
     let savedPlacesStore: SavedPlacesStore
     let recentPlacesStore: RecentPlacesStore
     @ObservationIgnored private var searchTask: Task<Void, Never>?
@@ -79,10 +80,12 @@ final class PlaceSearchViewModel {
         search: (any DestinationSearching)? = nil,
         savedPlaces: SavedPlacesStore? = nil,
         recentPlaces: RecentPlacesStore? = nil,
-        now: @escaping () -> Date = { .now }
+        now: @escaping () -> Date = { .now },
+        clock: any Clock<Duration> = ContinuousClock()
     ) {
         self.services = services
         self.now = now
+        self.clock = clock
         self.savedPlacesStore = savedPlaces ?? SavedPlacesStore(places: [])
         self.recentPlacesStore = recentPlaces ?? RecentPlacesStore(places: [])
         destinationSearch = DestinationSearchViewModel(
@@ -257,8 +260,8 @@ final class PlaceSearchViewModel {
     private func scheduleSearch(changesResults: Bool) {
         searchTask?.cancel()
         if changesResults { isSettling = true }
-        searchTask = Task { [weak self] in
-            try? await Task.sleep(for: Self.debounce)
+        searchTask = Task { [weak self, clock] in
+            try? await clock.sleep(for: Self.debounce)
             guard !Task.isCancelled else { return }
             self?.search()
         }
@@ -313,6 +316,7 @@ final class PlaceSearchViewModel {
         await services.location.requestAuthorization()
         await withDiscardingTaskGroup { group in
             group.addTask { await destinationSearch.start() }
+            group.addTask { await destinationSearch.followLocation(services.location) }
             group.addTask {
                 for await authorization in services.location.authorizationStates() {
                     await self.receive(authorization)

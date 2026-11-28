@@ -745,8 +745,8 @@ final class TripSessionViewModel {
 
     private func armSilenceTimer() {
         silenceTask?.cancel()
-        silenceTask = Task { [weak self] in
-            try? await Task.sleep(for: Self.silenceTimeout)
+        silenceTask = Task { [weak self, clock] in
+            try? await clock.sleep(for: Self.silenceTimeout)
             guard !Task.isCancelled else { return }
             self?.dictation.stop()
         }
@@ -819,6 +819,8 @@ final class TripSessionViewModel {
             await say("Trip paused. To end it, choose Exit Trip.", category: .system)
         case .callVolunteer:
             onCallHelp?()
+        case .navigate:
+            await say("You're already on a trip. End it first to go somewhere else.", category: .system)
         case .ask(let question):
             await ask(question, with: services)
         case .unknown:

@@ -147,3 +147,110 @@ struct CampusLandmarksTests {
         #expect(landmarks.map(\.distanceAlongRoute) == landmarks.map(\.distanceAlongRoute).sorted())
     }
 }
+
+/// The dictionary's Student Center, the route's start in these tests.
+private let studentCenter = GeoCoordinate(latitude: 33.773913, longitude: -84.398587)
+
+/// East 50 m from the Student Center, then the step `turn`, then north 100 m. Unnamed unless `named`.
+private func turnRoute(_ turn: ManeuverKind = .turnLeft, text: String = "Turn left.",
+                       named: Bool = false) throws -> NavigationRoute {
+    let corner = TripWalk.destination(from: studentCenter, bearing: 90, distance: 50)
+    let end = TripWalk.destination(from: corner, bearing: 0, distance: 100)
+    return try NavigationRoute(coordinates: [studentCenter, corner, end], steps: [
+        RouteStep(kind: .depart, coordinateIndex: 0, instruction: "Walk east.", spokenInstruction: "Walk east.",
+                  isUnnamed: true),
+        RouteStep(kind: turn, coordinateIndex: 1, instruction: text, spokenInstruction: text, isUnnamed: !named),
+        RouteStep(kind: .arrive, coordinateIndex: 2, instruction: "Arrive", spokenInstruction: "Arrive",
+                  isUnnamed: true),
+    ], estimatedDuration: 110)
+}
+
+/// A square 2 m across, centred `distance` metres from `turnRoute`'s turn at `bearing` degrees from north.
+private func building(_ name: String, bearing: Double, distance: Double) throws -> CampusBuilding {
+    let centre = TripWalk.destination(from: try turnRoute().coordinates[1], bearing: bearing, distance: distance)
+    let corners = [45.0, 135, 225, 315].map { TripWalk.destination(from: centre, bearing: $0, distance: 1.414) }
+    return CampusBuilding(name: name, aliases: [], outlines: [corners], entrances: [])
+}
+
+struct TurnHintTests {
+    // the outgoing leg heads north: ahead is 0°, and 30° either side of it is still ahead
+    @Test(arguments: [
+        (0.0, 40.0, true), (25, 40, true), (-25, 40, true), (0, 55, true),
+        (35, 40, false), (-35, 40, false), (90, 20, false), (-90, 20, false), (180, 20, false), (0, 65, false),
+    ])
+    func onlyABuildingAheadOfTheTurnIsNamed(bearing: Double, distance: Double, isNamed: Bool) throws {
+        let clough = try building("G. Wayne Clough Undergraduate Learning Commons", bearing: bearing,
+                                  distance: distance)
+
+        let hints = RouteLandmarks.turnHints(on: try turnRoute(), buildings: [clough])
+
+        #expect(hints == (isNamed ? [1: "G. Wayne Clough Undergraduate Learning Commons"] : [:]))
+    }
+
+    @Test
+    func theNearestBuildingAheadIsNamed() throws {
+        let near = try building("William Vernon Skiles Building", bearing: 10, distance: 30)
+        let far = try building("G. Wayne Clough Undergraduate Learning Commons", bearing: 0, distance: 50)
+        // nearer than either, but beside the turn
+        let beside = try building("John Lewis Student Center", bearing: 270, distance: 10)
+
+        let hints = RouteLandmarks.turnHints(on: try turnRoute(), buildings: [far, beside, near])
+
+        #expect(hints == [1: "William Vernon Skiles Building"])
+    }
+
+    @Test(arguments: [
+        (ManeuverKind.turnRight, "Turn right.", true), (.slightLeft, "Bear left.", true),
+        (.slightRight, "Keep right.", true),
+        (.turnLeft, "Turn left onto Ferst Drive.", false), (.stairs, "Take the stairs.", false),
+        (.straight, "Continue.", false), (.elevator, "Take the elevator.", false), (.uTurn, "Make a U-turn.", false),
+        (.enterBuilding, "Enter the building.", false), (.exitBuilding, "Exit the building.", false),
+    ])
+    func onlyUnnamedTurnsAreNamed(_ kind: ManeuverKind, _ text: String, _ isNamed: Bool) throws {
+        let ahead = try building("G. Wayne Clough Undergraduate Learning Commons", bearing: 0, distance: 30)
+        let route = try turnRoute(kind, text: text, named: text.contains(" onto "))
+
+        let hints = RouteLandmarks.turnHints(on: route, buildings: [ahead])
+
+        #expect(hints.isEmpty == !isNamed)
+        // departing and arriving are never turns
+        #expect(hints[0] == nil && hints[2] == nil)
+    }
+
+    @Test
+    func studentCenterToCloughNamesCloughAtTheLastTurn() throws {
+        // east on Skiles Walkway between Skiles and Clough, then north to Clough's south door, from the dictionary
+        let walkway = GeoCoordinate(latitude: 33.77400, longitude: -84.39700)
+        let corner = GeoCoordinate(latitude: 33.77400, longitude: -84.39630)
+        let clough = GeoCoordinate(latitude: 33.77422, longitude: -84.396299)
+        let route = try NavigationRoute(coordinates: [studentCenter, walkway, corner, clough], steps: [
+            RouteStep(kind: .depart, coordinateIndex: 0, instruction: "Walk east.", spokenInstruction: "Walk east.",
+                      isUnnamed: true),
+            RouteStep(kind: .straight, coordinateIndex: 1, instruction: "Continue on Skiles Walkway.",
+                      spokenInstruction: "Continue on Skiles Walkway."),
+            RouteStep(kind: .turnLeft, coordinateIndex: 2, instruction: "Turn left.", spokenInstruction: "Turn left.",
+                      isUnnamed: true),
+            RouteStep(kind: .arrive, coordinateIndex: 3, instruction: "You have arrived at your destination.",
+                      spokenInstruction: "You have arrived at your destination.", isUnnamed: true),
+        ], estimatedDuration: 180)
+
+        let hints = RouteLandmarks.turnHints(on: route)
+
+        // Skiles is just behind the turn, and the Library, also ahead, is twice as far
+        #expect(hints == [2: "G. Wayne Clough Undergraduate Learning Commons"])
+        #expect(route.steps[2].spokenInstruction(toward: hints[2] ?? "")
+                    == "Turn left, toward G. Wayne Clough Undergraduate Learning Commons.")
+    }
+
+    @Test(arguments: [
+        ("Turn left.", "Turn left, toward Clough."),
+        ("Turn right. Then continue.", "Turn right, toward Clough. Then continue."),
+        ("Keep left at the fork.", "Keep left at the fork, toward Clough."),
+        ("Bear right", "Bear right, toward Clough"),
+    ])
+    func hintEndsTheStepsOwnSentence(_ spoken: String, _ expected: String) {
+        let step = RouteStep(kind: .turnLeft, coordinateIndex: 0, instruction: spoken, spokenInstruction: spoken)
+
+        #expect(step.spokenInstruction(toward: "Clough") == expected)
+    }
+}

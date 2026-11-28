@@ -44,6 +44,7 @@ final class BlockingBattery: BatteryReading {
     private struct State {
         var reads = 0
         var waiting: CheckedContinuation<Void, Never>?
+        var blockedWaiters: [CheckedContinuation<Void, Never>] = []
         var isReleased = false
     }
 
@@ -58,6 +59,19 @@ final class BlockingBattery: BatteryReading {
 
     var isBlocked: Bool {
         state.withLock { $0.waiting != nil }
+    }
+
+    /// Returns once the blocked read is waiting, or at once if it has been released.
+    func waitUntilBlocked() async {
+        if isBlocked { return }
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            let already = state.withLock { state in
+                if state.waiting != nil || state.isReleased { return true }
+                state.blockedWaiters.append(continuation)
+                return false
+            }
+            if already { continuation.resume() }
+        }
     }
 
     func release() {
@@ -78,6 +92,9 @@ final class BlockingBattery: BatteryReading {
             await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
                 let isReleased = state.withLock { state in
                     if !state.isReleased { state.waiting = continuation }
+                    let waiters = state.blockedWaiters
+                    state.blockedWaiters = []
+                    for waiter in waiters { waiter.resume() }
                     return state.isReleased
                 }
                 if isReleased { continuation.resume() }

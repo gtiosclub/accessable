@@ -24,6 +24,11 @@ struct SettingsView: View {
                     SettingsToggleRow("Haptics", isOn: channelBinding(.haptics))
                     SettingsToggleRow("Speech Sounds", isOn: channelBinding(.speech))
                     SettingsToggleRow("Phone Aiming Help", isOn: $viewModel.preferences.phoneAimingHelp)
+                    SettingsToggleRow(
+                        "Point to scan",
+                        isOn: $viewModel.preferences.pointToScan,
+                        hint: "Hold your phone flat on the home screen and turn to hear what's around you"
+                    )
                     SettingsToggleRow("Use Metric for Distance", isOn: $viewModel.preferences.usesMetricUnits)
                 }
                 .padding(.leading, 8)
@@ -122,6 +127,24 @@ struct SettingsView: View {
                 .buttonStyle(.plain)
                 .padding(.horizontal, 8)
                 .accessibilityHint("Camera guidance, live detection, and trip screens for testing")
+
+                NavigationLink {
+                    CreditsView()
+                } label: {
+                    HStack {
+                        Text("Credits")
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .accessibilityHidden(true)
+                    }
+                    .font(.body)
+                    .foregroundStyle(.white)
+                    .frame(minHeight: AccessibilityMetrics.minimumTapTarget)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .padding(.horizontal, 8)
+                .accessibilityHint("OpenStreetMap, Stadia Maps and Apple Maps")
             }
             .padding(.horizontal, 16)
             .padding(.bottom, 24)
@@ -340,7 +363,7 @@ enum SettingsPalette {
     static let cardSeparator = Color.white.opacity(0.35)
 }
 
-private extension View {
+extension View {
     func settingsCardBackground() -> some View {
         background(SettingsPalette.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             .overlay(
@@ -383,10 +406,12 @@ private struct SettingsRow<Content: View>: View {
 
 struct SettingsToggleRow: View {
     let title: String
+    var hint: String?
     @Binding var isOn: Bool
 
-    init(_ title: String, isOn: Binding<Bool>) {
+    init(_ title: String, isOn: Binding<Bool>, hint: String? = nil) {
         self.title = title
+        self.hint = hint
         _isOn = isOn
     }
 
@@ -396,6 +421,7 @@ struct SettingsToggleRow: View {
                 .font(.body)
                 .foregroundStyle(.white)
                 .tint(SettingsPalette.accent)
+                .accessibilityHint(hint ?? "")
         }
     }
 }

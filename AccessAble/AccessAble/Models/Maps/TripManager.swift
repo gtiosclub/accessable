@@ -37,7 +37,7 @@ actor TripManager: TripStateProviding {
     /// they wait for the start announcement and are recorded.
     private let battery: BatteryMonitor?
     private let now: @Sendable () -> Date
-    private let sleep: @Sendable (Duration) async throws -> Void
+    private let clock: any Clock<Duration>
 
     /// Bumped by `startTrip` and `endTrip`; a task from an older trip stops at its next check.
     private var generation = 0
@@ -62,6 +62,8 @@ actor TripManager: TripStateProviding {
     private var tracker: RouteProgressTracker?
     /// The current route's crossings, in the order the tracker's `.crossing` indices refer to.
     private var routeCrossings: [RouteCrossing] = []
+    /// The building each of the current route's unnamed turns heads toward, by step index.
+    private var turnHints: [Int: String] = [:]
     private var progress: RouteProgressTracker.Progress?
     private var landmarkMatcher: LandmarkMatcher?
     private var entranceGuide = EntranceGuide()
@@ -185,7 +187,7 @@ actor TripManager: TripStateProviding {
         savedTrips: SavedTripStore? = nil,
         battery: BatteryMonitor? = nil,
         now: @escaping @Sendable () -> Date = { .now },
-        sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
+        clock: any Clock<Duration> = ContinuousClock()
     ) {
         self.location = location
         self.routing = routing
@@ -200,7 +202,7 @@ actor TripManager: TripStateProviding {
         self.savedTrips = savedTrips
         self.battery = battery
         self.now = now
-        self.sleep = sleep
+        self.clock = clock
         states.send(TripState(phase: .planning, updatedAt: now()))
     }
 
@@ -234,6 +236,7 @@ actor TripManager: TripStateProviding {
         self.route = route
         self.preferences = preferences
         routeCrossings = RouteCrossings.along(route, crossings: campusCrossings())
+        turnHints = RouteLandmarks.turnHints(on: route, buildings: campusBuildings())
         let tracker = RouteProgressTracker(route: route, startedAt: now(),
                                            crossings: routeCrossings.map(\.distanceAlongRoute),
                                            resumingAtStep: resumingAtStep)
@@ -351,6 +354,7 @@ actor TripManager: TripStateProviding {
         progress = nil
         landmarkMatcher = nil
         routeCrossings = []
+        turnHints = [:]
         route = nil
         destination = nil
         nearbyReports = []
@@ -634,7 +638,7 @@ actor TripManager: TripStateProviding {
                 let delay = Self.reportRetryDelays[min(retries, Self.reportRetryDelays.count - 1)]
                 retries += 1
                 log.notice("Report stream ended; listening again in \(String(describing: delay), privacy: .public)")
-                do { try await self.sleep(delay) } catch { return }
+                do { try await self.clock.sleep(for: delay) } catch { return }
             }
         }
     }
@@ -873,6 +877,7 @@ actor TripManager: TripStateProviding {
             hasRerouted = true
             route = newRoute
             routeCrossings = RouteCrossings.along(newRoute, crossings: campusCrossings())
+            turnHints = RouteLandmarks.turnHints(on: newRoute, buildings: campusBuildings())
             let tracker = RouteProgressTracker(route: newRoute, startedAt: now(),
                                                crossings: routeCrossings.map(\.distanceAlongRoute))
             self.tracker = tracker
@@ -925,7 +930,7 @@ actor TripManager: TripStateProviding {
     // MARK: Timed announcements
 
     private func announceStart(generation: Int) async {
-        do { try await sleep(Self.startDelay) } catch { return }
+        do { try await clock.sleep(for: Self.startDelay) } catch { return }
         guard self.generation == generation else { return }
         if phase == .active, let route, let destination {
             if tracker?.placement != nil {
@@ -981,7 +986,7 @@ actor TripManager: TripStateProviding {
     /// Clock-based rather than fix-based, so it notices when fixes stop arriving at all.
     private func watchSignal(generation: Int) async {
         while true {
-            do { try await sleep(Self.watchdogInterval) } catch { return }
+            do { try await clock.sleep(for: Self.watchdogInterval) } catch { return }
             guard self.generation == generation else { return }
             let time = now()
             guard phase == .active, !isSignalWeak, time.timeIntervalSince(tripStartedAt) >= Self.watchdogGrace,
@@ -995,7 +1000,7 @@ actor TripManager: TripStateProviding {
     private func scheduleCueCheck(step: Int, id: UUID, after lifetime: TimeInterval, generation: Int) {
         let version = routeVersion
         cueChecks.append(Task {
-            do { try await self.sleep(.seconds(lifetime)) } catch { return }
+            do { try await self.clock.sleep(for: .seconds(lifetime)) } catch { return }
             await self.recheckCue(step: step, id: id, generation: generation, version: version)
         })
     }
@@ -1010,7 +1015,7 @@ actor TripManager: TripStateProviding {
         let walked = route.totalDistance - progress.distanceRemaining
         let remaining = max(route.cumulativeDistances[route.steps[step].coordinateIndex] - walked, 0)
         let lifetime = Self.nowCueLifetime(remaining)
-        await submit(maneuver(route.steps[step].spokenInstruction, .high, haptic: route.steps[step].kind.haptic,
+        await submit(maneuver(spokenInstruction(step, on: route), .high, haptic: route.steps[step].kind.haptic,
                               expiresIn: lifetime, key: "step-\(step)-now-r1"))
     }
 
@@ -1024,10 +1029,10 @@ actor TripManager: TripStateProviding {
             // stairs are a fall risk, so like a crossing they are said even with Important only, and wait out a
             // long start sentence
             let isStairs = route.steps[step].kind == .stairs
-            return maneuver(prepareText(route.steps[step], in: distance), isStairs ? .high : .normal,
+            return maneuver(prepareText(step, on: route, in: distance), isStairs ? .high : .normal,
                             expiresIn: isStairs ? 15 : 8, key: "step-\(step)-prepare")
         case let .now(step):
-            return maneuver(route.steps[step].spokenInstruction, .high, haptic: route.steps[step].kind.haptic,
+            return maneuver(spokenInstruction(step, on: route), .high, haptic: route.steps[step].kind.haptic,
                             expiresIn: Self.nowCueLifetime(progress.distanceToNextStep), key: "step-\(step)-now")
         case let .passedTurnConfirmation(step):
             return maneuver("Continue for \(spoken(progress.distanceToNextStep)).", .normal, expiresIn: 6,
@@ -1169,7 +1174,7 @@ actor TripManager: TripStateProviding {
         guard step.kind != .stairs, step.kind != .arrive, position <= RouteProgressTracker.prepareDistance,
               let progress else { return "" }
         let distance = max(position - (route.totalDistance - progress.distanceRemaining), 0)
-        return " " + prepareText(step, in: distance)
+        return " " + prepareText(1, on: route, in: distance)
     }
 
     /// What to do next, spoken after "Trip resumed.".
@@ -1194,19 +1199,26 @@ actor TripManager: TripStateProviding {
             tracker.markPrepared(step: index)
             self.tracker = tracker
         }
-        return prepareText(route.steps[index], in: distance)
+        return prepareText(index, on: route, in: distance)
     }
 
     /// "In about 30 feet, turn left onto Ferst Drive." Stairs say which way they go instead of Valhalla's "Take the
     /// stairs", so the warning names the change of level.
-    private func prepareText(_ step: RouteStep, in distance: Double) -> String {
+    private func prepareText(_ index: Int, on route: NavigationRoute, in distance: Double) -> String {
+        let step = route.steps[index]
         let action = switch step.kind {
         case .stairs: step.stairsPhrase + "."
         // Valhalla's generic arrival is past tense; its "on the left" kind is kept, since it says where to look
         case .arrive where step.spokenInstruction.hasPrefix("You have arrived"): "you'll reach \(destination?.name ?? "your destination")."
-        default: Self.midSentence(step.spokenInstruction)
+        default: Self.midSentence(spokenInstruction(index, on: route))
         }
         return "In \(spoken(distance)), \(action)"
+    }
+
+    /// The step's spoken instruction, naming the building it turns toward when there is one. `route` is the current
+    /// route, which `turnHints` is for.
+    private func spokenInstruction(_ index: Int, on route: NavigationRoute) -> String {
+        turnHints[index].map(route.steps[index].spokenInstruction(toward:)) ?? route.steps[index].spokenInstruction
     }
 
     /// Keys carry the trip and route, so a quick restart or a reroute isn't deduplicated against the old one.
