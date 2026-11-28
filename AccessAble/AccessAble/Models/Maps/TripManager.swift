@@ -130,7 +130,7 @@ actor TripManager: TripStateProviding {
     private static let maximumReportReroutes = 2
     // degrees, finer than the marker's arrow can show
     private static let mapHeadingStep: Double = 1
-    // seconds; well inside `HeadingEstimator.maximumSampleAge`, so a heading the map holds is never taken for stale
+    // seconds; inside `HeadingEstimator.maximumSampleAge`, so a heading the map holds is never taken for stale
     private static let mapHeadingRefresh: TimeInterval = 1
     // waits before listening again after the report stream ends, on an error or signed out: longer each time in a
     // row, so a stream that keeps ending doesn't spin

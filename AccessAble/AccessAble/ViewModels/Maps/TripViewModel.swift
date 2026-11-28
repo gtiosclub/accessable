@@ -96,8 +96,9 @@ final class TripViewModel {
         return latestPreciseFix
     }
 
-    /// Which way the user faces, from the trip, while it is recent enough to be current: a heading the trip stopped
-    /// sending, as when the compass goes quiet, may be from before the user turned.
+    /// Which way the user faces, from the trip, while it is recent enough to be current. The trip clears it itself
+    /// when the estimator calls it stale; this age check is only a backstop, and isn't observed, so on its own it
+    /// takes effect at the next redraw.
     var heading: UserHeading? {
         guard let latestHeading,
               now().timeIntervalSince(latestHeading.timestamp) <= HeadingEstimator.maximumSampleAge else { return nil }

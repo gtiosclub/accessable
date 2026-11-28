@@ -1967,6 +1967,7 @@ struct TripManagerDirectionTests {
         let harness = try Harness()
         await harness.start()
         await compass(180, harness)
+        #expect(await shownHeading(harness) != nil)
         await compass(90, accuracy: 40, harness)
         #expect(await shownHeading(harness) == nil)
     }
@@ -1976,6 +1977,7 @@ struct TripManagerDirectionTests {
         let harness = try Harness()
         await harness.start()
         await compass(180, harness)
+        #expect(await shownHeading(harness) != nil)
         harness.clock.advance(by: HeadingEstimator.maximumSampleAge + 1)
         // standing still, a fix without a course leaves only the old compass reading
         await harness.fix(harness.point(0))
@@ -2002,6 +2004,7 @@ struct TripManagerDirectionTests {
         let harness = try Harness()
         await harness.start()
         await compass(180, harness)
+        #expect(await shownHeading(harness) != nil)
         await harness.manager.endTrip()
         #expect(await shownHeading(harness) == nil)
     }
