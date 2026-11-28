@@ -9,11 +9,18 @@ import SwiftUI
 struct LandingView: View {
     @Environment(AppRouter.self) private var router
     @State private var showsCommands = false
+    @State private var tagScan: TagScanViewModel
+    private let intents = IntentsModel.shared
+
+    init(services: AppServices? = nil) {
+        _tagScan = State(initialValue: TagScanViewModel(services: services))
+    }
 
     var body: some View {
         VStack(spacing: 12) {
             topBar
             Spacer()
+            scanButton
             searchButton
         }
         .padding(.horizontal, 24)
@@ -23,6 +30,13 @@ struct LandingView: View {
         .toolbar(.hidden, for: .navigationBar)
         .sheet(isPresented: $showsCommands) {
             VoiceCommandsSheet()
+        }
+        // The Action button or a Siri shortcut can ask for a scan while this screen is the
+        // stack's root, whichever screen is on top of it.
+        .onChange(of: intents.scanRequested, initial: true) { _, requested in
+            guard requested else { return }
+            intents.scanRequested = false
+            Task { await tagScan.scan() }
         }
     }
 
@@ -44,6 +58,32 @@ struct LandingView: View {
             Spacer()
             CircleIconButton(systemImage: "info", label: "Voice commands") {
                 showsCommands = true
+            }
+        }
+    }
+
+    /// Reads an NFC sticker on a door plaque, an elevator panel or a room number. The hint says
+    /// where the antenna is, because that is the part a blind user cannot see.
+    private var scanButton: some View {
+        VStack(spacing: 6) {
+            Button {
+                Task { await tagScan.scan() }
+            } label: {
+                Label(tagScan.isScanning ? "Scanning…" : "Scan Tag", systemImage: "wave.3.right")
+            }
+            .buttonStyle(.pill(.outline))
+            .disabled(tagScan.isScanning)
+            .accessibilityLabel("Scan a tag")
+            .accessibilityHint("Hold the top of your phone against a tagged door, elevator, or sign")
+
+            if let reading = tagScan.lastReading {
+                Text(reading)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    // Already spoken through the announcement engine; VoiceOver reading it
+                    // again would say it twice.
+                    .accessibilityHidden(true)
             }
         }
     }

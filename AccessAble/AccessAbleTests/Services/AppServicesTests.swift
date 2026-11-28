@@ -22,4 +22,9 @@ struct AppServicesTests {
     func previewNeverStartsRealTrips() {
         #expect(AppServices.preview.trip is PlaceholderTripProvider)
     }
+
+    @Test
+    func previewNeverPutsUpTheNFCScanSheet() {
+        #expect(AppServices.preview.tags is PlaceholderTagScanner)
+    }
 }

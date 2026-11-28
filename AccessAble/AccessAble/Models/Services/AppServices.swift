@@ -14,6 +14,7 @@ struct AppServices: Sendable {
     var trip: any TripStateProviding
     var locationContext: any LocationContextProviding
     var commands: any CommandInterpreting
+    var tags: any TagScanning
     /// The user's Ask AI ranking (T23), read by Ask AI per question. AppViewModel keeps it
     /// in step with the profile.
     var askAISettings = AskAISettings()
@@ -49,6 +50,7 @@ struct AppServices: Sendable {
             trip: trip,
             locationContext: LocationDescriber(location: location),
             commands: FoundationModelCommandInterpreter(),
+            tags: liveTagScanner(),
             askAISettings: askAISettings,
             alertSettings: alertSettings
         )
@@ -79,6 +81,15 @@ struct AppServices: Sendable {
         )
     }
 
+    /// The NFC reader on a device that has the hardware; the sample tag elsewhere. CoreNFC does
+    /// not exist in the Simulator at all, so the placeholder is what makes the scan path
+    /// exercisable there.
+    @MainActor
+    private static func liveTagScanner() -> any TagScanning {
+        guard NFCTagReader.isSupported else { return PlaceholderTagScanner() }
+        return NFCTagReader()
+    }
+
     /// For SwiftUI previews and unit tests.
     @MainActor
     static var preview: AppServices {
@@ -89,6 +100,8 @@ struct AppServices: Sendable {
         services.trip = PlaceholderTripProvider()
         // Nor wait on GPS and Apple Maps for "where am I".
         services.locationContext = PlaceholderTripProvider()
+        // A real scan puts up the system scan sheet and waits for a tag that isn't there.
+        services.tags = PlaceholderTagScanner()
         return services
     }
 }

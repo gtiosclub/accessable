@@ -21,6 +21,7 @@ final class IntentsModel {
     static let shared = IntentsModel()
     var pending: AppDestination?  // set by intents that open a screen
     var describeRequested = false // set by the "describe surroundings" intent
+    var scanRequested = false     // set by the "scan a tag" intent
     private init() {}
 }
 
@@ -64,6 +65,21 @@ struct OpenTripIntent: AppIntent {
     }
 }
 
+// 4) "Scan a Tag" intent and description.
+// Worth binding to the Action button: a blind user can press it with their hand already on the
+// plaque, without finding a control on screen or saying anything out loud.
+struct ScanTagIntent: AppIntent {
+    static let title: LocalizedStringResource = "Scan a Tag"
+    static let description = IntentDescription("Reads an AccessAble sticker on a door, elevator, or sign.")
+    static let openAppWhenRun = true
+
+    @MainActor
+    func perform() async throws -> some IntentResult {
+        IntentsModel.shared.scanRequested = true
+        return .result()
+    }
+}
+
 // Shortcuts provider
 struct AccessAbleShortcuts: AppShortcutsProvider {
     static var appShortcuts: [AppShortcut] {
@@ -93,6 +109,15 @@ struct AccessAbleShortcuts: AppShortcutsProvider {
             ],
             shortTitle: "Trip",
             systemImageName: "figure.walk"
+        )
+        AppShortcut(
+            intent: ScanTagIntent(),
+            phrases: [
+                "Scan a tag in \(.applicationName)",
+                "Read this tag with \(.applicationName)"
+            ],
+            shortTitle: "Scan a Tag",
+            systemImageName: "wave.3.right"
         )
     }
 }
