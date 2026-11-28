@@ -179,13 +179,25 @@ struct CampusMap: View {
     }
 
     /// An arrow the way the user faces, turned back by however far the map is turned, or a dot while neither `facing`
-    /// nor the compass has said: an arrow fixed to the screen would point the wrong way once the user pans.
+    /// nor the compass has said: an arrow fixed to the screen would point the wrong way once the user pans. Redrawn
+    /// every second while it rests on MapKit's reading, since nothing else redraws it once that reading stops coming.
+    @ViewBuilder
     private func userMarker(heading: CLHeading?) -> some View {
-        let facing = facing ?? heading.flatMap {
-            Self.fallbackFacing(trueHeading: $0.trueHeading, magneticHeading: $0.magneticHeading,
-                                accuracy: $0.headingAccuracy, timestamp: $0.timestamp, now: .now)
+        if let facing {
+            marker(facing: facing)
+        } else {
+            TimelineView(.periodic(from: .now, by: 1)) { context in
+                let reading = heading.flatMap {
+                    Self.fallbackFacing(trueHeading: $0.trueHeading, magneticHeading: $0.magneticHeading,
+                                        accuracy: $0.headingAccuracy, timestamp: $0.timestamp, now: context.date)
+                }
+                marker(facing: reading)
+            }
         }
-        return Image(systemName: facing == nil ? "circle.fill" : "location.north.fill")
+    }
+
+    private func marker(facing: Double?) -> some View {
+        Image(systemName: facing == nil ? "circle.fill" : "location.north.fill")
             .font(.title)
             .foregroundStyle(Color(red: 0.2, green: 0.2, blue: 0.75))
             .padding(18)
