@@ -190,6 +190,7 @@ private let route = try! NavigationRoute(coordinates: [start, library.coordinate
 private let preciseFix = LocationSample(coordinate: start, horizontalAccuracy: 5, timestamp: now)
 
 @MainActor
+@Suite(.timeLimit(.minutes(1)))
 struct TripSessionReportTests {
     private let announcements = RecordingAnnouncements()
     private let commands = RecordingCommands()
@@ -439,17 +440,26 @@ struct TripSessionReportTests {
         ), askedAt: askedAt)
     }
 
-    /// The question's answer window runs out. A sleep counted may be the speech limit's, cancelled as the question is
-    /// said, so it goes round until the question has closed.
+    /// The question's answer window runs out. The speech limit's sleep may be waiting instead, until the question has
+    /// been said, so it wakes whatever sleep is waiting, far enough for either, until the question has closed.
     private func runOutTheAnswerWindow(on clock: ManualClock, of session: TripSessionViewModel) async throws {
-        for _ in 0..<8 where session.reportQuestion != nil {
-            try await clock.waitForSleepers(1)
-            // Speech-limit and answer-window sleeps both use this clock; advance far enough for either.
+        while session.reportQuestion != nil {
             clock.advance(by: max(TripSessionViewModel.answerWindow, TripSessionViewModel.questionSpeechLimit))
-            // Let the MainActor question task run `end` after the sleep resumes.
-            await Task { @MainActor in }.value
+            // until the next sleep starts or the question closes
+            let sleeping = Task { try await clock.waitForSleepers(1) }
+            withObservationTracking {
+                _ = session.reportQuestion
+            } onChange: {
+                sleeping.cancel()
+            }
+            if session.reportQuestion == nil { sleeping.cancel() }
+            await withTaskCancellationHandler {
+                _ = await sleeping.result
+            } onCancel: {
+                sleeping.cancel()
+            }
+            try Task.checkCancellation()
         }
-        #expect(session.reportQuestion == nil)
     }
 
     @Test(arguments: [
@@ -633,23 +643,23 @@ struct TripSessionReportTests {
         #expect(await announcements.said.isEmpty)
     }
 
-    @Test(.timeLimit(.minutes(1)))
+    @Test
     func theAnswerWindowStartsOnceTheQuestionHasBeenSaid() async throws {
         let engine = HeldAnnouncements()
         let clock = ManualClock()
-        let session = await makeSession(walked: 10, reports: CapturingReports(), clock: clock, engine: engine)
-        await session.askAbout(question())
+        let (session, attempts) = await askCountingListens(with: engine, clock: clock)
 
-        // Answer window has not started while the question is still waiting to be said.
-        clock.advance(by: TripSessionViewModel.answerWindow)
-        #expect(session.reportQuestion != nil)
-
-        await engine.finishAll()
-        await Task { @MainActor in }.value
+        // the speech limit, while the question waits to be said
         try await clock.waitForSleepers(1)
         clock.advance(by: TripSessionViewModel.answerWindow)
-        await Task { @MainActor in }.value
-        #expect(session.reportQuestion == nil)
+
+        await engine.finishAll()
+        // it would listen once said, with the speech limit's sleep gone, so the next is the answer window's
+        await attempts.waitForCount(1)
+        try await clock.waitForSleepers(1)
+        #expect(session.reportQuestion != nil)
+
+        try await runOutTheAnswerWindow(on: clock, of: session)
     }
 
     @Test(arguments: [
