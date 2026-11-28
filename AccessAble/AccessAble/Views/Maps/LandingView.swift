@@ -117,6 +117,9 @@ struct CampusMap: View {
     var accessibilityLabel = "Map"
     /// Shown as warning markers; `accessibilityLabel` should say what they are.
     var reports: [Report] = []
+    /// Degrees clockwise from true north the user faces, from the app's own heading; nil goes by the map's compass,
+    /// which it gives only while following with heading.
+    var facing: Double?
     @Environment(\.colorSchemeContrast) private var contrast
 
     /// Shown until a location arrives, and in previews.
@@ -175,10 +178,10 @@ struct CampusMap: View {
         .accessibilityLabel(accessibilityLabel)
     }
 
-    /// An arrow the way the user faces, turned back by however far the map is turned, or a dot while the compass
-    /// hasn't said: an arrow fixed to the screen would point the wrong way once the user pans.
+    /// An arrow the way the user faces, turned back by however far the map is turned, or a dot while neither `facing`
+    /// nor the compass has said: an arrow fixed to the screen would point the wrong way once the user pans.
     private func userMarker(heading: CLHeading?) -> some View {
-        let facing = Self.facing(heading)
+        let facing = facing ?? Self.facing(heading)
         return Image(systemName: facing == nil ? "circle.fill" : "location.north.fill")
             .font(.title)
             .foregroundStyle(Color(red: 0.2, green: 0.2, blue: 0.75))

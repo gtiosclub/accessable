@@ -87,6 +87,7 @@ struct TripViewModelTests {
 private final class ControlledTripProvider: TripStateProviding, Sendable {
     private let states = Broadcaster<TripState>(replaysLatest: true)
     private let routes = Broadcaster<NavigationRoute?>(replaysLatest: true)
+    private let headings = Broadcaster<UserHeading?>(replaysLatest: true)
     private let started = Mutex<[NavigationRoute]>([])
     private let preferences = Mutex<[RoutePreferences]>([])
 
@@ -102,11 +103,16 @@ private final class ControlledTripProvider: TripStateProviding, Sendable {
         routes.send(route)
     }
 
+    func send(_ heading: UserHeading?) {
+        headings.send(heading)
+    }
+
     var startedRoutes: [NavigationRoute] { started.withLock { $0 } }
     var startedPreferences: [RoutePreferences] { preferences.withLock { $0 } }
 
     func tripStates() -> AsyncStream<TripState> { states.stream() }
     func tripRoutes() -> AsyncStream<NavigationRoute?> { routes.stream() }
+    func mapHeadings() -> AsyncStream<UserHeading?> { headings.stream() }
     func startTrip(route: NavigationRoute, destination: Destination, preferences: RoutePreferences,
                    resumingAtStep: Int?) async {
         started.withLock { $0.append(route) }
@@ -683,6 +689,30 @@ struct TripStartTests {
         let screen = TripScreen()
         await screen.plan()
         #expect(screen.viewModel.routeReadyAnnouncement == "Route ready, about 110 metres.")
+        screen.stop()
+    }
+    @Test
+    func theHeadingIsTheTripsWhileItIsRecent() async {
+        let screen = TripScreen()
+        screen.open()
+        let heading = UserHeading(degrees: 180, source: .compass, timestamp: screen.now)
+        screen.trip.send(heading)
+        await screen.until { screen.viewModel.heading == heading }
+
+        screen.advance(by: HeadingEstimator.maximumSampleAge + 1)
+        #expect(screen.viewModel.heading == nil)
+        screen.stop()
+    }
+
+    @Test
+    func theHeadingClearsWhenTheTripSendsNone() async {
+        let screen = TripScreen()
+        screen.open()
+        screen.trip.send(UserHeading(degrees: 180, source: .compass, timestamp: screen.now))
+        await screen.until { screen.viewModel.heading != nil }
+
+        screen.trip.send(UserHeading?.none)
+        await screen.until { screen.viewModel.heading == nil }
         screen.stop()
     }
 }

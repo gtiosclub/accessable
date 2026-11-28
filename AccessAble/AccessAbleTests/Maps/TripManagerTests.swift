@@ -1936,6 +1936,79 @@ struct TripManagerDirectionTests {
             + "In about 30 metres, turn right onto Ferst Drive.")
     }
 
+    /// What a map opening now would turn its marker by first.
+    private func shownHeading(_ harness: Harness) async -> UserHeading? {
+        var shown = harness.manager.mapHeadings().makeAsyncIterator()
+        return await shown.next() ?? nil
+    }
+
+    private func compass(_ degrees: Double, accuracy: Double = 10, _ harness: Harness) async {
+        harness.location.headings.yield(HeadingSample(trueHeading: degrees, magneticHeading: degrees + 4,
+                                                      accuracy: accuracy, timestamp: harness.clock.date()))
+        await harness.location.headings.waitUntilHandled()
+    }
+
+    @Test
+    func theMapIsSentTheHeadingDirectionsGoBy() async throws {
+        let harness = try Harness()
+        await harness.start()
+        #expect(await shownHeading(harness) == nil)
+        await compass(180, harness)
+        #expect(await shownHeading(harness)
+            == UserHeading(degrees: 180, source: .compass, timestamp: harness.clock.date()))
+        // walking, the course wins over the compass
+        await harness.fix(harness.point(0), course: 10)
+        #expect(await shownHeading(harness)?.source == .walkingDirection)
+        #expect(await shownHeading(harness)?.degrees == 10)
+    }
+
+    @Test
+    func theMapHeadingClearsWhenTheCompassIsDisturbed() async throws {
+        let harness = try Harness()
+        await harness.start()
+        await compass(180, harness)
+        #expect(await shownHeading(harness) != nil)
+        await compass(90, accuracy: 40, harness)
+        #expect(await shownHeading(harness) == nil)
+    }
+
+    @Test
+    func theMapHeadingClearsOnceTheLastReadingIsTooOld() async throws {
+        let harness = try Harness()
+        await harness.start()
+        await compass(180, harness)
+        #expect(await shownHeading(harness) != nil)
+        harness.clock.advance(by: HeadingEstimator.maximumSampleAge + 1)
+        // standing still, a fix without a course leaves only the old compass reading
+        await harness.fix(harness.point(0))
+        #expect(await shownHeading(harness) == nil)
+    }
+
+    @Test
+    func theMapIsNotSentEveryReadingOfATurnUnderADegree() async throws {
+        let harness = try Harness()
+        await harness.start()
+        await compass(180, harness)
+        let first = harness.clock.date()
+        harness.clock.advance(by: 0.5)
+        await compass(180.5, harness)
+        #expect(await shownHeading(harness) == UserHeading(degrees: 180, source: .compass, timestamp: first))
+        // a second on, it is sent again, so the map never holds a reading old enough to be dropped
+        harness.clock.advance(by: 0.5)
+        await compass(180.5, harness)
+        #expect(await shownHeading(harness)?.degrees == 180.5)
+    }
+
+    @Test
+    func theMapHeadingClearsWhenTheTripEnds() async throws {
+        let harness = try Harness()
+        await harness.start()
+        await compass(180, harness)
+        #expect(await shownHeading(harness) != nil)
+        await harness.manager.endTrip()
+        #expect(await shownHeading(harness) == nil)
+    }
+
     @Test(arguments: [
         (151.2, -20.0, "Arriving at Library. Library is on your left."),
         (151.2, 20, "Arriving at Library. Library is on your right."),
