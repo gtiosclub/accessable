@@ -330,6 +330,13 @@ struct PlaceSearchViewModelTests {
     }
 
     @Test
+    func failedLookupSaysWhatToTry() {
+        let problem = SearchProblem.lookupFailed(SearchSuggestion(title: "Clough", subtitle: "Atlanta, GA"))
+
+        #expect(problem.message == "Couldn't get details for Clough. Check your connection and try again.")
+    }
+
+    @Test
     func pickingAResultResolvesARealDestination() async throws {
         let clock = ManualClock()
         let search = PlaceSearchViewModel(clock: clock)
