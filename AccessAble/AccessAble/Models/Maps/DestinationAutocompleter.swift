@@ -249,6 +249,35 @@ final class LiveMapKitAutocompleter: NSObject, MapKitAutocompleting, MKLocalSear
         request.regionPriority = .default
     }
 
+    /// Uses the completion MapKit gave for `suggestion`; without one (replaced by a newer query or a failed
+    /// refresh), searches for the suggestion's own text.
+    static func request(for suggestion: SearchSuggestion, completion: MKLocalSearchCompletion?) -> MKLocalSearch.Request {
+        if let completion {
+            return MKLocalSearch.Request(completion: completion)
+        }
+        let request = MKLocalSearch.Request()
+        request.naturalLanguageQuery = [suggestion.title, suggestion.subtitle].filter { !$0.isEmpty }.joined(separator: " ")
+        return request
+    }
+
+    /// Suggestions for `results`, deduped, with their completions added to `existing` so a suggestion still
+    /// on screen after a refresh keeps its completion.
+    static func suggestions<Completion>(
+        from results: [Completion],
+        merging existing: [SearchSuggestion.ID: Completion],
+        suggestion: (Completion) -> SearchSuggestion
+    ) -> (suggestions: [SearchSuggestion], completions: [SearchSuggestion.ID: Completion]) {
+        var seen: Set<SearchSuggestion.ID> = []
+        var completions = existing
+        let suggestions = results.compactMap { result -> SearchSuggestion? in
+            let suggestion = suggestion(result)
+            guard seen.insert(suggestion.id).inserted else { return nil }
+            completions[suggestion.id] = result
+            return suggestion
+        }
+        return (suggestions, completions)
+    }
+
     private static func coordinateRegion(_ region: SearchRegion) -> MKCoordinateRegion {
         MKCoordinateRegion(
             center: CLLocationCoordinate2D(latitude: region.center.latitude, longitude: region.center.longitude),
@@ -258,6 +287,9 @@ final class LiveMapKitAutocompleter: NSObject, MapKitAutocompleting, MKLocalSear
     }
 
     func update(fragment: String) {
+        if fragment != completer.queryFragment {
+            completions = [:]
+        }
         completer.queryFragment = fragment
     }
 
@@ -271,10 +303,7 @@ final class LiveMapKitAutocompleter: NSObject, MapKitAutocompleting, MKLocalSear
         if let cached = resolvedDestinations[suggestion.id] {
             return cached
         }
-        guard let completion = completions[suggestion.id] else {
-            throw DestinationSearchError.staleSuggestion
-        }
-        let request = MKLocalSearch.Request(completion: completion)
+        let request = Self.request(for: suggestion, completion: completions[suggestion.id])
         Self.configure(request, region: region)
         let response: MKLocalSearch.Response
         do {
@@ -311,18 +340,14 @@ final class LiveMapKitAutocompleter: NSObject, MapKitAutocompleting, MKLocalSear
         }
     }
 
-    // dedupes results and keeps each completion for resolve
+    // dedupes results and keeps each completion for resolve until the query changes
     private func deliver(_ newResults: [MKLocalSearchCompletion]) {
-        var completions: [SearchSuggestion.ID: MKLocalSearchCompletion] = [:]
-        let suggestions = newResults.compactMap { result -> SearchSuggestion? in
-            let suggestion = SearchSuggestion(title: result.title, subtitle: result.subtitle)
-            guard completions[suggestion.id] == nil else { return nil }
-            completions[suggestion.id] = result
-            return suggestion
+        let delivered = Self.suggestions(from: newResults, merging: completions) {
+            SearchSuggestion(title: $0.title, subtitle: $0.subtitle)
         }
-        self.completions = completions
+        completions = delivered.completions
         resolvedDestinations = resolvedDestinations.filter { completions[$0.key] != nil }
-        onResults?(suggestions)
+        onResults?(delivered.suggestions)
     }
 
     func completerDidUpdateResults(_ completer: MKLocalSearchCompleter) {
@@ -336,7 +361,6 @@ final class LiveMapKitAutocompleter: NSObject, MapKitAutocompleting, MKLocalSear
             return
         }
         log.error("Autocomplete failed: \(error.localizedDescription, privacy: .public)")
-        completions = [:]
         onError?(.suggestionsUnavailable)
     }
 }
