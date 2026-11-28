@@ -17,6 +17,7 @@ private func lines(of url: URL) throws -> [String] {
 
 private let start = TripWalk.start
 
+@Suite(.timeLimit(.minutes(1)))
 struct TripRecorderTests {
     @Test
     func isOffByDefaultAndWritesNothing() async throws {
@@ -206,13 +207,13 @@ struct TripRecorderTests {
         let battery = BlockingBattery(level: 0.5, blockingRead: 1)
         try await withRecorder(battery: battery, clock: clock) { recorder in
             recorder.setEnabled(true)
-            recorder.tripStarted(at: start)
-            while !battery.isBlocked { await Task.yield() }
+            let firstLogging = try #require(recorder.tripStarted(at: start))
+            await battery.waitUntilBlocked()
             recorder.tripStarted(at: start.addingTimeInterval(60))
             try await clock.waitForSleepers(1)
             battery.release()
             // the first trip's logging, if it went on, would write into the second trip's file and wait again
-            for _ in 0..<100 { await Task.yield() }
+            await firstLogging.value
             await recorder.tripEnded(at: start.addingTimeInterval(90)).value
 
             let recordings = try recorder.recordings()

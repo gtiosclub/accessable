@@ -1,6 +1,26 @@
 import Foundation
+import Observation
+import Synchronization
 import Testing
 @testable import AccessAble
+
+@MainActor
+private func waitForAnnouncements(
+    on session: TripSessionViewModel,
+    _ predicate: ([TripAnnouncement]) -> Bool
+) async {
+    while !predicate(session.announcements) {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            let once = OnceResume(continuation)
+            withObservationTracking {
+                _ = session.announcements
+            } onChange: {
+                once.resume()
+            }
+            if predicate(session.announcements) { once.resume() }
+        }
+    }
+}
 
 @MainActor
 struct OnboardingViewModelTests {
@@ -39,6 +59,7 @@ struct OnboardingViewModelTests {
 }
 
 @MainActor
+@Suite(.timeLimit(.minutes(1)))
 struct TripSessionViewModelTests {
     private let plan = TripPlan(place: SampleContent.places[0], route: nil, isRecording: false)
 
@@ -66,11 +87,11 @@ struct TripSessionViewModelTests {
 
         // The warning has gone; the direction lasts longer.
         clock.advance(by: .seconds(8) + .milliseconds(1))
-        while session.announcements.count > 1 { await Task.yield() }
+        await waitForAnnouncements(on: session) { $0.count <= 1 }
         #expect(session.announcements.map(\.text) == ["Turn left"])
 
         clock.advance(by: .seconds(4))
-        while !session.announcements.isEmpty { await Task.yield() }
+        await waitForAnnouncements(on: session) { $0.isEmpty }
         #expect(session.announcements.isEmpty)
     }
 
@@ -230,6 +251,7 @@ struct AppRouterTests {
 }
 
 @MainActor
+@Suite(.timeLimit(.minutes(1)))
 struct PlaceSearchViewModelTests {
     private func names(_ name: String, _ query: String) -> [String] {
         PlaceSearchViewModel.matchedRanges(in: name, for: query).map { String(name[$0]) }
@@ -243,24 +265,33 @@ struct PlaceSearchViewModelTests {
         #expect(names("Anything", "  ").isEmpty)
     }
 
-    /// Polls until `condition` holds; a busy test machine can take a while, so up to 3 s.
-    private func waitUntil(_ condition: () -> Bool) async throws {
-        let deadline = ContinuousClock.now + .seconds(3)
-        while !condition(), ContinuousClock.now < deadline {
-            try await Task.sleep(for: .milliseconds(20))
+    private func waitUntil(_ condition: () -> Bool) async {
+        while !condition() {
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                let once = OnceResume(continuation)
+                withObservationTracking {
+                    _ = condition()
+                } onChange: {
+                    once.resume()
+                }
+                if condition() { once.resume() }
+            }
         }
     }
 
     @Test
     func resultsSettleAfterAPauseInTyping() async throws {
-        let search = PlaceSearchViewModel()
+        let clock = ManualClock()
+        let search = PlaceSearchViewModel(clock: clock)
         let listening = Task { await search.start() }
         defer { listening.cancel() }
 
         search.query = "library"
         #expect(search.isSearching)
         #expect(search.suggestions.isEmpty)
-        try await waitUntil { !search.isSearching }
+        try await clock.waitForSleepers(1)
+        clock.advance(by: PlaceSearchViewModel.debounce)
+        await waitUntil { !search.isSearching }
         #expect(search.suggestions.map(\.title) == ["Georgia Tech Library"])
         #expect(search.destinationSearch.resultsAnnouncement == "1 result for library")
         #expect(search.resultsSummary == "1 result for library")
@@ -268,24 +299,30 @@ struct PlaceSearchViewModelTests {
 
     @Test
     func saysWhenNothingMatches() async throws {
-        let search = PlaceSearchViewModel()
+        let clock = ManualClock()
+        let search = PlaceSearchViewModel(clock: clock)
         let listening = Task { await search.start() }
         defer { listening.cancel() }
 
         search.query = "zzzz"
-        try await waitUntil { !search.isSearching }
+        try await clock.waitForSleepers(1)
+        clock.advance(by: PlaceSearchViewModel.debounce)
+        await waitUntil { !search.isSearching }
         #expect(search.showsNoResults)
         #expect(search.destinationSearch.resultsAnnouncement == "No results for zzzz")
     }
 
     @Test
     func saysWhenSuggestionsCantLoad() async throws {
-        let search = PlaceSearchViewModel(search: FailingDestinationSearch())
+        let clock = ManualClock()
+        let search = PlaceSearchViewModel(search: FailingDestinationSearch(), clock: clock)
         let listening = Task { await search.start() }
         defer { listening.cancel() }
 
         search.query = "Clough"
-        try await waitUntil { !search.isSearching }
+        try await clock.waitForSleepers(1)
+        clock.advance(by: PlaceSearchViewModel.debounce)
+        await waitUntil { !search.isSearching }
         #expect(search.problem == .suggestionsUnavailable)
         #expect(!search.showsNoResults)
         #expect(search.destinationSearch.resultsAnnouncement == nil)
@@ -294,15 +331,18 @@ struct PlaceSearchViewModelTests {
 
     @Test
     func pickingAResultResolvesARealDestination() async throws {
-        let search = PlaceSearchViewModel()
+        let clock = ManualClock()
+        let search = PlaceSearchViewModel(clock: clock)
         let listening = Task { await search.start() }
         defer { listening.cancel() }
 
         search.query = "student"
-        try await waitUntil { !search.suggestions.isEmpty }
+        try await clock.waitForSleepers(1)
+        clock.advance(by: PlaceSearchViewModel.debounce)
+        await waitUntil { !search.suggestions.isEmpty }
         let suggestion = try #require(search.suggestions.first)
         search.select(suggestion)
-        try await waitUntil { search.selectedDestination != nil }
+        await waitUntil { search.selectedDestination != nil }
         #expect(search.selectedDestination?.name == "John Lewis Student Center")
         #expect(search.selectedDestination?.address == "351 Ferst Dr NW, Atlanta, GA")
     }
@@ -331,19 +371,15 @@ struct PlaceSearchViewModelTests {
 
         let listening = Task { await search.start() }
         defer { listening.cancel() }
-        try await waitUntil { !search.isSearching }
+        await waitUntil { !search.isSearching }
         #expect(search.suggestions.map(\.title) == ["Georgia Tech Library"])
     }
 
     @Test
     func aNewSearchScreenDoesntShowAnEarlierScreensResults() async throws {
-        let service = PlaceholderDestinationSearch()
-        service.update(query: "library")
-
-        let search = PlaceSearchViewModel(search: service)
-        let listening = Task { await search.start() }
-        defer { listening.cancel() }
-        try await Task.sleep(for: .milliseconds(100))
+        let search = PlaceSearchViewModel(search: EarlierScreensSearch())
+        // returns once the replayed results have been taken in
+        await search.start()
         #expect(search.suggestions.isEmpty)
         #expect(!search.showsNoResults)
     }
@@ -366,14 +402,14 @@ struct PlaceSearchViewModelTests {
 
     @Test
     func leavingDropsALookupStillInFlight() async throws {
-        let search = PlaceSearchViewModel(search: SlowLookupSearch())
+        let lookup = SlowLookupSearch()
+        let search = PlaceSearchViewModel(search: lookup)
         let suggestion = SearchSuggestion(title: "Clough", subtitle: "")
         search.select(suggestion)
         #expect(search.isResolving(suggestion))
         search.stop()
         #expect(!search.isResolving(suggestion))
-        // Long enough for the lookup to have finished had it not been dropped.
-        try await Task.sleep(for: .milliseconds(200))
+        await lookup.finish()
         #expect(search.selectedDestination == nil)
     }
 
@@ -438,10 +474,31 @@ private struct FailingDestinationSearch: DestinationSearching {
     }
 }
 
-/// Finds every place after a short wait, even when the lookup is cancelled.
+/// Replays an earlier screen's results to a new listener, as the real service does, then ends.
 @MainActor
-private struct SlowLookupSearch: DestinationSearching {
+private struct EarlierScreensSearch: DestinationSearching {
+    func suggestions() -> AsyncStream<Result<[SearchSuggestion], DestinationSearchError>> {
+        AsyncStream { continuation in
+            continuation.yield(.success([SearchSuggestion(title: "Georgia Tech Library", subtitle: "")]))
+            continuation.finish()
+        }
+    }
+
+    func update(query: String) {}
+
+    func resolve(_ suggestion: SearchSuggestion) async throws -> Destination {
+        throw DestinationSearchError.noMatch
+    }
+}
+
+/// Finds every place only after `finish()`, even when the lookup is cancelled.
+@MainActor
+private final class SlowLookupSearch: DestinationSearching {
     private let results = Broadcaster<Result<[SearchSuggestion], DestinationSearchError>>()
+    private var gate: CheckedContinuation<Void, Never>?
+    private var finished = false
+    private var handled: CheckedContinuation<Void, Never>?
+    private var isHandled = false
 
     func suggestions() -> AsyncStream<Result<[SearchSuggestion], DestinationSearchError>> {
         results.stream()
@@ -450,7 +507,27 @@ private struct SlowLookupSearch: DestinationSearching {
     func update(query: String) {}
 
     func resolve(_ suggestion: SearchSuggestion) async throws -> Destination {
-        try? await Task.sleep(for: .milliseconds(50))
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            if finished {
+                continuation.resume()
+            } else {
+                gate = continuation
+            }
+        }
+        // after the caller has dealt with the place, which it does on the main actor without waiting again
+        Task {
+            isHandled = true
+            handled?.resume()
+            handled = nil
+        }
         return Destination(name: suggestion.title, coordinate: GeoCoordinate(latitude: 33.7746, longitude: -84.3964))
+    }
+
+    /// Lets the lookup find its place, returning once the caller has dealt with it.
+    func finish() async {
+        finished = true
+        gate?.resume()
+        gate = nil
+        if !isHandled { await withCheckedContinuation { handled = $0 } }
     }
 }

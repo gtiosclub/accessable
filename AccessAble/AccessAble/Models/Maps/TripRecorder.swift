@@ -95,10 +95,12 @@ final class TripRecorder: Sendable {
     }
 
     /// Starts a new file for a trip, when recording is on.
-    func tripStarted(at time: Date) {
+    /// - Returns: The trip's battery logging, which stops once its file is finished, for a caller that waits for that.
+    @discardableResult
+    func tripStarted(at time: Date) -> Task<Void, Never>? {
         // a trip replacing one that never ended finishes that one's file, so rows never mix two trips
         finish(state.withLock { $0.takeFile() })
-        guard isEnabled else { return }
+        guard isEnabled else { return nil }
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             // location history mustn't leave the phone in an iCloud or computer backup
@@ -114,14 +116,17 @@ final class TripRecorder: Sendable {
             }
             let file = try FileHandle(forWritingTo: url)
             try file.seekToEnd()
-            state.withLock { state in
+            return state.withLock { state in
                 state.file = file
                 state.heldRows = []
                 state.lastError = nil
-                state.batteryTask = Task { await self.logBattery(from: time, to: file) }
+                let logging = Task { await self.logBattery(from: time, to: file) }
+                state.batteryTask = logging
+                return logging
             }
         } catch {
             fail(error)
+            return nil
         }
     }
 

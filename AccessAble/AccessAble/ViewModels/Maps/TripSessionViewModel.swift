@@ -745,8 +745,8 @@ final class TripSessionViewModel {
 
     private func armSilenceTimer() {
         silenceTask?.cancel()
-        silenceTask = Task { [weak self] in
-            try? await Task.sleep(for: Self.silenceTimeout)
+        silenceTask = Task { [weak self, clock] in
+            try? await clock.sleep(for: Self.silenceTimeout)
             guard !Task.isCancelled else { return }
             self?.dictation.stop()
         }
