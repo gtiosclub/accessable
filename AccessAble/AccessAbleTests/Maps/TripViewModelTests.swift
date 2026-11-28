@@ -27,6 +27,7 @@ private struct FixedAuthorizationProvider: LocationProvider {
 }
 
 @MainActor
+@Suite(.timeLimit(.minutes(1)))
 struct TripViewModelTests {
     @Test(arguments: [
         (LocationAuthorization.notDetermined, false),
@@ -122,12 +123,16 @@ private final class ControlledTripProvider: TripStateProviding, Sendable {
 private struct ScriptedLocationProvider: LocationProvider {
     let samples: [LocationSample]
     var authorization: LocationAuthorization = .authorized(preciseAccuracy: true)
+    let fixesTakenIn = FixesTakenIn()
 
     func locationSamples() -> AsyncStream<LocationSample> {
-        AsyncStream { continuation in
-            samples.forEach { continuation.yield($0) }
-            continuation.finish()
-        }
+        let remaining = RemainingFixes(samples)
+        return AsyncStream(unfolding: { [fixesTakenIn] in
+            if let sample = remaining.next() { return sample }
+            // the next fix is asked for only once the one before has been taken in
+            fixesTakenIn.markDone()
+            return nil
+        })
     }
 
     func headingSamples() -> AsyncStream<HeadingSample> { AsyncStream { $0.finish() } }
@@ -140,6 +145,43 @@ private struct ScriptedLocationProvider: LocationProvider {
     }
 
     func requestAuthorization() async {}
+}
+
+/// One listener's fixes still to hand out.
+private final class RemainingFixes: Sendable {
+    private let samples: Mutex<ArraySlice<LocationSample>>
+
+    init(_ samples: [LocationSample]) {
+        self.samples = Mutex(samples[...])
+    }
+
+    func next() -> LocationSample? {
+        samples.withLock { $0.popFirst() }
+    }
+}
+
+/// Done once a listener has taken in every fix, which the location's own state can't show.
+private final class FixesTakenIn: Sendable {
+    private let state = Mutex((isDone: false, waiters: [CheckedContinuation<Void, Never>]()))
+
+    func markDone() {
+        let waiters = state.withLock { state in
+            state.isDone = true
+            defer { state.waiters = [] }
+            return state.waiters
+        }
+        waiters.forEach { $0.resume() }
+    }
+
+    func wait() async {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            let isDone = state.withLock { state in
+                if !state.isDone { state.waiters.append(continuation) }
+                return state.isDone
+            }
+            if isDone { continuation.resume() }
+        }
+    }
 }
 
 /// Answers every request with the same route and counts them. While holding, answers wait for `release()`.
@@ -230,6 +272,7 @@ private final class TripScreen {
     let viewModel: TripViewModel
     private let clock = ManualDate()
     private var running: Task<Void, Never>?
+    private let fixesTakenIn: FixesTakenIn
 
     /// - Parameter trip: Pass another screen's to open this one on a trip already running.
     init(fixes: [GeoCoordinate] = [origin], accuracy: Double = 5,
@@ -245,10 +288,12 @@ private final class TripScreen {
         preferences = RoutePreferencesStore(defaults: UserDefaults(suiteName: preferencesSuite)!)
         services.routePreferences = preferences
         let time = clock.now
-        services.location = ScriptedLocationProvider(
+        let location = ScriptedLocationProvider(
             samples: fixes.map { LocationSample(coordinate: $0, horizontalAccuracy: accuracy, timestamp: time) },
             authorization: authorization
         )
+        fixesTakenIn = location.fixesTakenIn
+        services.location = location
         viewModel = TripViewModel(services: services, recentPlaces: recentPlaces, now: { [clock] in clock.now })
     }
 
@@ -264,7 +309,9 @@ private final class TripScreen {
     func plan(using planned: PlannedRoute) async {
         viewModel.use(planned)
         running = Task { await viewModel.start() }
-        await until { self.viewModel.locationAuthorization != .notDetermined && self.viewModel.lastLocation != nil }
+        await until { self.viewModel.locationAuthorization != .notDetermined }
+        // the view model doesn't publish its first fix
+        await fixesTakenIn.wait()
     }
 
     /// Starts the view model without planning, as when the screen is opened again mid-trip.

@@ -2275,7 +2275,9 @@ struct TripManagerRecordingTests {
         try await recorderClock.waitForSleepers(1)
         await harness.walk(from: 0, to: 160)
         await harness.states.waitFor { $0.phase == .arrived }
-        await waitUntil { battery.isBlocked && harness.background.values == [true, false] }
+        // the battery doesn't ping the pulse, so it is waited on by itself
+        await battery.waitUntilBlocked()
+        await waitUntil { harness.background.values == [true, false] }
 
         await harness.start()
         battery.release()
