@@ -79,7 +79,8 @@ enum ValhallaGeometryDecoder {
                     coordinateIndex: maneuver.beginShapeIndex,
                     instruction: instruction,
                     spokenInstruction: RouteStep.withLowercaseThen(spoken),
-                    announcesNextStep: maneuver.verbalMultiCue ?? false
+                    announcesNextStep: maneuver.verbalMultiCue ?? false,
+                    isUnnamed: maneuver.streetNames?.isEmpty ?? true
                 )
             }
             return DecodedLeg(coordinates: coordinates, steps: steps)
@@ -269,6 +270,8 @@ enum ValhallaGeometryDecoder {
         let verbalPreTransitionInstruction: String?
         // Valhalla omits the key unless the pre-transition text also names the next maneuver.
         let verbalMultiCue: Bool?
+        // Valhalla omits the key for a way with no name, such as most campus footpaths.
+        let streetNames: [String]?
 
         private enum CodingKeys: String, CodingKey {
             case type, instruction, length, time
@@ -276,6 +279,7 @@ enum ValhallaGeometryDecoder {
             case endShapeIndex = "end_shape_index"
             case verbalPreTransitionInstruction = "verbal_pre_transition_instruction"
             case verbalMultiCue = "verbal_multi_cue"
+            case streetNames = "street_names"
         }
     }
 }

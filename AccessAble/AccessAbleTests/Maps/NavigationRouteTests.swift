@@ -89,6 +89,16 @@ struct NavigationRouteTests {
         #expect(decoded.steps.map(\.announcesNextStep) == [true, false, false])
     }
 
+    // a resumed trip's unnamed turns still get their landmark hints
+    @Test
+    func keepsUnnamedFlagThroughACodableRoundTrip() throws {
+        var steps = validSteps
+        steps[1].isUnnamed = true
+        let route = try NavigationRoute(coordinates: coordinates, steps: steps, estimatedDuration: 120)
+        let decoded = try JSONDecoder().decode(NavigationRoute.self, from: JSONEncoder().encode(route))
+        #expect(decoded.steps.map(\.isUnnamed) == [false, true, false])
+    }
+
     @Test
     func decodesStepsSavedBeforeTheMultiCueFlag() throws {
         let json = """
@@ -97,6 +107,15 @@ struct NavigationRouteTests {
         let step = try JSONDecoder().decode(RouteStep.self, from: Data(json.utf8))
         #expect(step == RouteStep(kind: .turnLeft, coordinateIndex: 1, instruction: "Turn left",
                                   spokenInstruction: "Turn left."))
+    }
+
+    @Test
+    func decodesStepsSavedBeforeTheUnnamedFlagAsNamed() throws {
+        let json = """
+            {"kind":"turnLeft","coordinateIndex":1,"instruction":"Turn left","spokenInstruction":"Turn left."}
+            """
+        let step = try JSONDecoder().decode(RouteStep.self, from: Data(json.utf8))
+        #expect(!step.isUnnamed)
     }
 
     @Test(arguments: [

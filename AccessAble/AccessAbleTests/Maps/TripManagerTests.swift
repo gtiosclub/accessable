@@ -1733,6 +1733,123 @@ private func heading(withNorth direction: RelativeDirection) -> Double {
     GeoMath.normalizedBearing(-45 * Double(RelativeDirection.allCases.firstIndex(of: direction)!))
 }
 
+// MARK: Turn hints
+
+/// The corner route with its turn as `kind` and `text`, unnamed as Valhalla gives a campus footpath.
+private func unnamedCornerRoute(_ kind: ManeuverKind = .turnRight, _ text: String = "Turn right.") throws
+    -> NavigationRoute {
+    let corner = try cornerRoute()
+    var steps = corner.steps
+    steps[1] = RouteStep(kind: kind, coordinateIndex: 1, instruction: text, spokenInstruction: text, isUnnamed: true)
+    return try NavigationRoute(coordinates: corner.coordinates, steps: steps,
+                               estimatedDuration: corner.estimatedDuration)
+}
+
+/// A square building 6 m across centred on `centre`.
+private func building(_ name: String, around centre: GeoCoordinate) -> CampusBuilding {
+    let corners = [45.0, 135, 225, 315].map { TripWalk.destination(from: centre, bearing: $0, distance: 4.243) }
+    return CampusBuilding(name: name, aliases: [], outlines: [corners], entrances: [])
+}
+
+@Suite(.timeLimit(.minutes(1)))
+struct TripManagerTurnHintTests {
+    @Test
+    func unnamedTurnIsSaidTowardTheBuildingAhead() async throws {
+        // 40 m along the new leg; the one passed before the turn and the one beside it are nearer, but off its way
+        let ahead = try building("William Vernon Skiles Building", along: 140, lateral: 0)
+        let passed = try building("John Lewis Student Center", along: 80, lateral: 0)
+        let beside = try building("Bunger-Henry Building", along: 100, lateral: -25)
+        let harness = try Harness(route: try unnamedCornerRoute(), buildings: [passed, beside, ahead])
+        await harness.start()
+        await harness.walk(from: 0, to: 160)
+
+        let events = await harness.engine.waitForCount(5)
+        #expect(events.map(\.text) == [
+            "Starting directions to Library, about 160 metres. \(setOff)",
+            "In about 40 metres, turn right, toward William Vernon Skiles Building.",
+            "Turn right, toward William Vernon Skiles Building.",
+            "In about 40 metres, your destination is on the left.",
+            "Arriving at Library. Your destination is on the left.",
+        ])
+        #expect(events[2].haptic == .turnRight)
+    }
+
+    // a name already says where to go, and stairs, an elevator and a crossing keep their own wording
+    @Test(arguments: [
+        (ManeuverKind.turnRight, "Turn right onto Ferst Drive.", false, "turn right onto Ferst Drive."),
+        (.stairs, "Take the stairs.", true, "stairs."),
+        (.elevator, "Take the elevator.", true, "take the elevator."),
+    ])
+    func namedTurnsAndLevelChangesKeepTheirWords(_ kind: ManeuverKind, _ text: String, _ isUnnamed: Bool,
+                                                 _ prepare: String) async throws {
+        let corner = try cornerRoute()
+        var steps = corner.steps
+        steps[1] = RouteStep(kind: kind, coordinateIndex: 1, instruction: text, spokenInstruction: text,
+                             isUnnamed: isUnnamed)
+        let route = try NavigationRoute(coordinates: corner.coordinates, steps: steps,
+                                        estimatedDuration: corner.estimatedDuration)
+        let ahead = try building("William Vernon Skiles Building", along: 140, lateral: 0)
+        let crosswalk = CampusCrossing(coordinate: TripWalk.point(on: route, along: 50), control: .marked,
+                                       audibleSignal: false)
+        let harness = try Harness(route: route, buildings: [ahead], crossings: [crosswalk])
+        await harness.start()
+        await harness.walk(from: 0, to: 160)
+
+        let texts = await harness.engine.waitForCount(6).map(\.text)
+        #expect(texts == [
+            "Starting directions to Library, about 160 metres. \(setOff)",
+            "Crosswalk ahead.",
+            "In about 40 metres, \(prepare)",
+            text,
+            "In about 40 metres, your destination is on the left.",
+            "Arriving at Library. Your destination is on the left.",
+        ])
+    }
+
+    @Test
+    func rerouteNamesTheBuildingsOfTheNewRoutesTurns() async throws {
+        // east 40 m, then left onto a path north for 70 m
+        let newCorner = TripWalk.destination(from: harness0Origin, bearing: 90, distance: 40)
+        let newRoute = try NavigationRoute(
+            coordinates: [harness0Origin, newCorner, TripWalk.destination(from: newCorner, bearing: 0, distance: 70)],
+            steps: [
+                RouteStep(kind: .depart, coordinateIndex: 0, instruction: "Head east.", spokenInstruction: "Head east.",
+                          isUnnamed: true),
+                RouteStep(kind: .turnLeft, coordinateIndex: 1, instruction: "Turn left.",
+                          spokenInstruction: "Turn left.", isUnnamed: true),
+                RouteStep(kind: .arrive, coordinateIndex: 2, instruction: "Arrive",
+                          spokenInstruction: "You have arrived.", isUnnamed: true),
+            ],
+            estimatedDuration: 85
+        )
+        // the old route's turn, step 1 like the new one's, heads toward Howey; the new one's toward Clough
+        let howey = try building("Howey Physics Building", along: 140, lateral: 0)
+        let clough = building("G. Wayne Clough Undergraduate Learning Commons",
+                              around: TripWalk.destination(from: newCorner, bearing: 0, distance: 25))
+        let harness = try Harness(route: try unnamedCornerRoute(), reroutes: [.success(newRoute)],
+                                  buildings: [howey, clough])
+        await harness.start()
+        await harness.walk(from: 0, to: 50)
+        await harness.goOffRoute(at: 49)
+        // the request goes out on the fix after the off-route cue
+        await harness.fix(harness0Origin)
+        await harness.router.waitForRequests(1)
+        await harness.router.respond()
+        _ = await harness.states.waitFor { $0.nextManeuver?.instruction == "Turn left." }
+        await harness.engine.waitForCount(3)
+
+        for along in TripWalk.distances(from: 0, to: 45) {
+            await harness.fix(TripWalk.point(on: newRoute, along: along))
+        }
+        let events = await harness.engine.waitForCount(5)
+        #expect(events[2].text == newRouteSpeech)
+        let toward = "toward G. Wayne Clough Undergraduate Learning Commons."
+        #expect(events[3].text == "In about 40 metres, turn left, \(toward)")
+        #expect(events[4].text == "Turn left, \(toward)")
+        #expect(events[4].dedupKey?.hasSuffix("-v1-step-1-now") == true)
+    }
+}
+
 /// The corner route's heading at each distance along it.
 private func cornerCourse(_ along: Double) -> Double {
     along < 100 ? 0 : 90

@@ -65,6 +65,50 @@ enum RouteLandmarks {
         return landmarks.sorted { $0.distanceAlongRoute < $1.distanceAlongRoute }
     }
 
+    /// The building each unnamed turn heads toward, by step index, for "Turn left, toward Clough" (#375).
+    ///
+    /// - Only left, right, slight and sharp turns with no street or path name get one: a name already says where to
+    ///   go, and stairs, crossings and arrival keep their own wording.
+    /// - The building is the one with the nearest outline vertex within `within` metres of the turn and within
+    ///   `spread` degrees of the outgoing leg's bearing, measured over its first `bearingSample` metres.
+    static func turnHints(
+        on route: NavigationRoute,
+        buildings: [CampusBuilding] = CampusLandmarks.buildings,
+        within: Double = 60,
+        spread: Double = 30,
+        bearingSample: Double = 10
+    ) -> [Int: String] {
+        let turns: Set<ManeuverKind> = [.turnLeft, .turnRight, .slightLeft, .slightRight]
+        var hints: [Int: String] = [:]
+        for (index, step) in route.steps.enumerated() where step.isUnnamed && turns.contains(step.kind) {
+            guard index + 1 < route.steps.count else { continue }
+            let turn = route.coordinates[step.coordinateIndex]
+            let start = route.cumulativeDistances[step.coordinateIndex]
+            let legLength = route.cumulativeDistances[route.steps[index + 1].coordinateIndex] - start
+            guard legLength > 0 else { continue }
+            let ahead = GeoMath.coordinate(atDistance: start + min(legLength, bearingSample), along: route.coordinates,
+                                           cumulativeDistances: route.cumulativeDistances)
+            let legBearing = GeoMath.bearing(from: turn, to: ahead)
+            let area = Area(around: [turn], margin: within)
+
+            let nearest = buildings
+                .compactMap { building -> (name: String, distance: Double)? in
+                    let distances = building.outlines.joined()
+                        .filter { vertex in
+                            area.contains(vertex) && abs(RelativeBearing.from(
+                                heading: legBearing, toAbsoluteBearing: GeoMath.bearing(from: turn, to: vertex)
+                            ).degrees) <= spread
+                        }
+                        .map { GeoMath.distance(from: turn, to: $0) }
+                        .filter { $0 <= within }
+                    return distances.min().map { (building.name, $0) }
+                }
+                .min { $0.distance < $1.distance }
+            if let nearest { hints[index] = nearest.name }
+        }
+        return hints
+    }
+
     /// Index of the building containing `point`, else of the one with the nearest vertex within `radius` metres.
     static func building(at point: GeoCoordinate, in buildings: [CampusBuilding], within radius: Double) -> Int? {
         if let inside = buildings.firstIndex(where: { $0.contains(point) }) { return inside }
