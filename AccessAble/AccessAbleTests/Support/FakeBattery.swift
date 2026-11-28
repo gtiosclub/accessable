@@ -61,11 +61,12 @@ final class BlockingBattery: BatteryReading {
         state.withLock { $0.waiting != nil }
     }
 
+    /// Returns once the blocked read is waiting, or at once if it has been released.
     func waitUntilBlocked() async {
         if isBlocked { return }
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
             let already = state.withLock { state in
-                if state.waiting != nil { return true }
+                if state.waiting != nil || state.isReleased { return true }
                 state.blockedWaiters.append(continuation)
                 return false
             }
