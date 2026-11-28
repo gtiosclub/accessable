@@ -59,6 +59,7 @@ struct OnboardingViewModelTests {
 }
 
 @MainActor
+@Suite(.timeLimit(.minutes(1)))
 struct TripSessionViewModelTests {
     private let plan = TripPlan(place: SampleContent.places[0], route: nil, isRecording: false)
 
@@ -250,6 +251,7 @@ struct AppRouterTests {
 }
 
 @MainActor
+@Suite(.timeLimit(.minutes(1)))
 struct PlaceSearchViewModelTests {
     private func names(_ name: String, _ query: String) -> [String] {
         PlaceSearchViewModel.matchedRanges(in: name, for: query).map { String(name[$0]) }
@@ -375,12 +377,9 @@ struct PlaceSearchViewModelTests {
 
     @Test
     func aNewSearchScreenDoesntShowAnEarlierScreensResults() async throws {
-        let service = PlaceholderDestinationSearch()
-        service.update(query: "library")
-
-        let search = PlaceSearchViewModel(search: service)
-        let listening = Task { await search.start() }
-        defer { listening.cancel() }
+        let search = PlaceSearchViewModel(search: EarlierScreensSearch())
+        // returns once the replayed results have been taken in
+        await search.start()
         #expect(search.suggestions.isEmpty)
         #expect(!search.showsNoResults)
     }
@@ -475,12 +474,31 @@ private struct FailingDestinationSearch: DestinationSearching {
     }
 }
 
+/// Replays an earlier screen's results to a new listener, as the real service does, then ends.
+@MainActor
+private struct EarlierScreensSearch: DestinationSearching {
+    func suggestions() -> AsyncStream<Result<[SearchSuggestion], DestinationSearchError>> {
+        AsyncStream { continuation in
+            continuation.yield(.success([SearchSuggestion(title: "Georgia Tech Library", subtitle: "")]))
+            continuation.finish()
+        }
+    }
+
+    func update(query: String) {}
+
+    func resolve(_ suggestion: SearchSuggestion) async throws -> Destination {
+        throw DestinationSearchError.noMatch
+    }
+}
+
 /// Finds every place only after `finish()`, even when the lookup is cancelled.
 @MainActor
 private final class SlowLookupSearch: DestinationSearching {
     private let results = Broadcaster<Result<[SearchSuggestion], DestinationSearchError>>()
     private var gate: CheckedContinuation<Void, Never>?
     private var finished = false
+    private var handled: CheckedContinuation<Void, Never>?
+    private var isHandled = false
 
     func suggestions() -> AsyncStream<Result<[SearchSuggestion], DestinationSearchError>> {
         results.stream()
@@ -496,12 +514,20 @@ private final class SlowLookupSearch: DestinationSearching {
                 gate = continuation
             }
         }
+        // after the caller has dealt with the place, which it does on the main actor without waiting again
+        Task {
+            isHandled = true
+            handled?.resume()
+            handled = nil
+        }
         return Destination(name: suggestion.title, coordinate: GeoCoordinate(latitude: 33.7746, longitude: -84.3964))
     }
 
+    /// Lets the lookup find its place, returning once the caller has dealt with it.
     func finish() async {
         finished = true
         gate?.resume()
         gate = nil
+        if !isHandled { await withCheckedContinuation { handled = $0 } }
     }
 }
