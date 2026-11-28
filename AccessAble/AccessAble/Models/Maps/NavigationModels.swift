@@ -216,6 +216,13 @@ extension RouteStep {
         isUnnamed = try container.decodeIfPresent(Bool.self, forKey: .isUnnamed) ?? false
     }
 
+    /// The instruction with ", toward <building>" ending its first sentence, which is this step's own: "Turn left.
+    /// Then continue." becomes "Turn left, toward Clough. Then continue." (#375).
+    func spokenInstruction(toward building: String) -> String {
+        let end = spokenInstruction.firstIndex(of: ".") ?? spokenInstruction.endIndex
+        return spokenInstruction[..<end] + ", toward \(building)" + spokenInstruction[end...]
+    }
+
     /// "stairs going up" or "stairs going down" when the instruction text says which way, otherwise "stairs". Only
     /// wording about the stairs themselves counts: a wrong direction is worse than none, and "down" can be a street.
     var stairsPhrase: String {
