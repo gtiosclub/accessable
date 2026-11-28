@@ -109,6 +109,15 @@ struct NavigationRouteTests {
                                   spokenInstruction: "Turn left."))
     }
 
+    @Test
+    func decodesStepsSavedBeforeTheUnnamedFlagAsNamed() throws {
+        let json = """
+            {"kind":"turnLeft","coordinateIndex":1,"instruction":"Turn left","spokenInstruction":"Turn left."}
+            """
+        let step = try JSONDecoder().decode(RouteStep.self, from: Data(json.utf8))
+        #expect(!step.isUnnamed)
+    }
+
     @Test(arguments: [
         ("Take the stairs up.", "stairs going up"),
         ("Take the stairs DOWN to the plaza.", "stairs going down"),

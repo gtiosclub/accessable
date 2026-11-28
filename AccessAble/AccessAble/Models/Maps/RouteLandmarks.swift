@@ -80,8 +80,8 @@ enum RouteLandmarks {
     ) -> [Int: String] {
         let turns: Set<ManeuverKind> = [.turnLeft, .turnRight, .slightLeft, .slightRight]
         var hints: [Int: String] = [:]
-        // a route ends with its arrival, so every turn has a next step
         for (index, step) in route.steps.enumerated() where step.isUnnamed && turns.contains(step.kind) {
+            guard index + 1 < route.steps.count else { continue }
             let turn = route.coordinates[step.coordinateIndex]
             let start = route.cumulativeDistances[step.coordinateIndex]
             let legLength = route.cumulativeDistances[route.steps[index + 1].coordinateIndex] - start
