@@ -93,6 +93,7 @@ struct CardinalDirectionTests {
     }
 }
 
+@Suite(.timeLimit(.minutes(1)))
 struct SearchResultSpeechTests {
     @Test(arguments: [
         (0.0, "north"),
@@ -209,6 +210,7 @@ struct SearchResultSpeechTests {
 }
 
 @MainActor
+@Suite(.timeLimit(.minutes(1)))
 struct SearchResultSpeechIntegrationTests {
     @Test func autocompleterResolvesCoordinatesForTopFiveMapKitResultsOnly() async {
         let mapKit = StubMapKitAutocompleter()

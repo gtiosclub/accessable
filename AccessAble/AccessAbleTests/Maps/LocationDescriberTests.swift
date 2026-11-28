@@ -42,6 +42,7 @@ private struct RoughFixLocationProvider: LocationProvider {
     func requestAuthorization() async {}
 }
 
+@Suite(.timeLimit(.minutes(1)))
 struct LocationDescriberTests {
     @Test
     func givesUpWhenNoFixComes() async throws {
