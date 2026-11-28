@@ -48,6 +48,14 @@ struct ValhallaManeuverDecoderTests {
         #expect(steps[1].spokenInstruction == spoken)
     }
 
+    // the sample's footpaths have no street_names; Valhalla lists a name where the way has one
+    @Test
+    func marksStepsOntoWaysWithNoName() throws {
+        let data = try alteredFixture { $0[7]["street_names"] = ["Ferst Drive"] }
+        let steps = try ValhallaGeometryDecoder.decodeLegsWithManeuvers(from: data)[0].steps
+        #expect(steps.indices.filter { !steps[$0].isUnnamed } == [7])
+    }
+
     @Test
     func marksStepsWhoseSpeechAnnouncesTheNextStep() throws {
         let legs = try ValhallaGeometryDecoder.decodeLegsWithManeuvers(from: fixture())

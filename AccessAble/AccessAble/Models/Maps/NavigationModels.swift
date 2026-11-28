@@ -199,6 +199,9 @@ struct RouteStep: Codable, Hashable, Sendable {
     var spokenInstruction: String
     /// `spokenInstruction` also announces the following step, as in "Turn right. Then Continue.".
     var announcesNextStep: Bool = false
+    /// The routing engine named no street or path for where this step goes, so its instruction says only which way.
+    /// Only Valhalla says so; false means named or not known.
+    var isUnnamed: Bool = false
 }
 
 extension RouteStep {
@@ -210,6 +213,7 @@ extension RouteStep {
         instruction = try container.decode(String.self, forKey: .instruction)
         spokenInstruction = try container.decode(String.self, forKey: .spokenInstruction)
         announcesNextStep = try container.decodeIfPresent(Bool.self, forKey: .announcesNextStep) ?? false
+        isUnnamed = try container.decodeIfPresent(Bool.self, forKey: .isUnnamed) ?? false
     }
 
     /// "stairs going up" or "stairs going down" when the instruction text says which way, otherwise "stairs". Only
