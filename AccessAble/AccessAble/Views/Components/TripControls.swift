@@ -10,10 +10,8 @@ enum TripControl: Hashable {
 /// Exit Trip opens the Trip Paused card, where the trip can be continued or ended.
 /// Controls in `disabled` are dimmed and inert.
 struct TripControlPanel: View {
-    var isMicMuted: Bool
     var disabled: Set<TripControl> = []
     var onCallHelp: () -> Void = {}
-    var onMicrophone: () -> Void = {}
     var onPauseTrip: () -> Void = {}
     /// After arriving there's nothing left to pause, so the button ends the trip instead.
     var hasArrived = false
@@ -27,7 +25,7 @@ struct TripControlPanel: View {
                     .disabled(disabled.contains(.callHelp))
                     .accessibilityHint("Video call a volunteer")
 
-                MicButton(isMuted: isMicMuted, action: onMicrophone)
+                VoiceAgentMicButton()
                     .disabled(disabled.contains(.microphone))
             }
             if hasArrived {
@@ -89,8 +87,9 @@ struct AnnouncementStack: View {
         CameraBackdrop()
         VStack(spacing: 16) {
             AnnouncementStack(announcements: MapsPreviewData.announcements).padding(.horizontal, 24)
-            TripControlPanel(isMicMuted: true)
+            TripControlPanel()
         }
     }
+    .environment(AppRouter())
 }
 #endif

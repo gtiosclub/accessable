@@ -110,6 +110,7 @@ struct AccessAbleShortcuts: AppShortcutsProvider {
             shortTitle: "Trip",
             systemImageName: "figure.walk"
         )
+        #if NFC
         AppShortcut(
             intent: ScanTagIntent(),
             phrases: [
@@ -119,5 +120,6 @@ struct AccessAbleShortcuts: AppShortcutsProvider {
             shortTitle: "Scan a Tag",
             systemImageName: "wave.3.right"
         )
+        #endif
     }
 }

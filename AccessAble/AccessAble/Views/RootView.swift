@@ -125,23 +125,16 @@ struct MainFlowView: View {
 
     var body: some View {
         @Bindable var router = router
-        // Stacked rather than a safe-area inset: screens inside the NavigationStack don't see an
-        // inset added outside it, and the bar would cover their bottom buttons.
-        VStack(spacing: 0) {
-            NavigationStack(path: $router.path) {
-                LandingView(services: app.services)
-                    .navigationDestination(for: AppRoute.self) { route in
-                        destination(for: route)
-                    }
-            }
-            if let agent {
-                VoiceAgentBar(agent: agent) { router.push(.settings) }
-                    .padding(.top, 4)
-                    .background(Color.black.ignoresSafeArea(edges: .bottom))
-            }
+        NavigationStack(path: $router.path) {
+            LandingView(services: app.services)
+                .navigationDestination(for: AppRoute.self) { route in
+                    destination(for: route)
+                }
         }
         .environment(router)
         .environment(\.agentRegistry, agentRegistry)
+        // The microphone buttons on each screen turn the assistant on and off.
+        .environment(\.voiceAgent, agent)
         .task {
             guard agent == nil else { return }
             let agent = VoiceAgentViewModel(services: app.services, router: router, registry: agentRegistry)

@@ -73,12 +73,7 @@ struct ActiveTripView: View {
                         .transition(.opacity)
                 }
                 TripControlPanel(
-                    isMicMuted: session.isMicOff,
                     onCallHelp: callHelp,
-                    onMicrophone: {
-                        Haptics.play(.selection)
-                        Task { await session.toggleMicrophone() }
-                    },
                     onPauseTrip: pauseTrip,
                     hasArrived: session.hasArrived,
                     onEndTrip: {
