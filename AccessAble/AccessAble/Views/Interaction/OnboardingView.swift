@@ -45,12 +45,15 @@ struct OnboardingView: View {
 
 /// "Welcome to AccessAble" title block shared by the first questions.
 private struct WelcomeTitle: View {
+    /// Figma "Logo Size": 50 pt, scaled with Dynamic Type like Large Title.
+    @ScaledMetric(relativeTo: .largeTitle) private var wordmarkSize: CGFloat = 50
+
     var body: some View {
-        VStack(spacing: 16) {
+        VStack(spacing: 32) {
             Text("Welcome to")
                 .font(.title.bold())
             Text("AccessAble")
-                .font(.system(size: 56, weight: .bold))
+                .font(.system(size: wordmarkSize, weight: .bold))
                 .minimumScaleFactor(0.6)
                 .lineLimit(1)
         }
@@ -65,13 +68,13 @@ struct RoleQuestionView: View {
 
     var body: some View {
         ScrollView {
-            VStack(spacing: 28) {
+            VStack(spacing: 32) {
                 WelcomeTitle()
-                AppLogo(size: 180)
-                Text("Are you a")
-                    .font(.title3.bold())
-                    .foregroundStyle(.white)
-                VStack(spacing: 20) {
+                AppLogo(size: 155)
+                VStack(spacing: 24) {
+                    Text("Are you a")
+                        .font(.title3.bold())
+                        .foregroundStyle(.white)
                     Button("Sighted Volunteer") { choose(.sighted) }
                         .buttonStyle(.pill(.primary))
                         .accessibilityLabel("I am a sighted volunteer")
@@ -80,7 +83,7 @@ struct RoleQuestionView: View {
                         .accessibilityLabel("I am blind or have low vision")
                 }
             }
-            .padding(.horizontal, 32)
+            .padding(.horizontal, 24)
             .padding(.vertical, 48)
             .frame(maxWidth: .infinity)
         }

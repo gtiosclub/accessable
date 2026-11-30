@@ -3,6 +3,12 @@ import SwiftUI
 /// Decides between onboarding and the main app.
 struct RootView: View {
     @Environment(AppViewModel.self) private var app
+    /// On from the first frame so the landing page doesn't flash first; only drawn when the
+    /// app opened straight into the main flow, and turned off for good after launch.
+    @State private var showsWelcomeBack = true
+
+    /// How long "Welcome back" stays before the landing page shows.
+    static let welcomeBackDuration: Duration = .seconds(1.5)
 
     var body: some View {
         Group {
@@ -12,8 +18,28 @@ struct RootView: View {
                 OnboardingView()
             }
         }
+        .overlay {
+            if showsWelcomeBack, app.hasCompletedOnboarding {
+                WelcomeBackView()
+                    .onTapGesture { hideWelcomeBack() }
+                    .transition(.opacity)
+            }
+        }
+        .task {
+            guard showsWelcomeBack else { return }
+            guard app.hasCompletedOnboarding else {
+                showsWelcomeBack = false
+                return
+            }
+            try? await Task.sleep(for: Self.welcomeBackDuration)
+            hideWelcomeBack()
+        }
         // The redesign is dark throughout; this also keeps the status bar light.
         .preferredColorScheme(.dark)
+    }
+
+    private func hideWelcomeBack() {
+        withAnimation(.easeOut(duration: 0.3)) { showsWelcomeBack = false }
     }
 }
 

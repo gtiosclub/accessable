@@ -183,7 +183,10 @@ final class TripSessionViewModel {
         case .pauseTrip:
             pause()
             return true
-        case .callHelp:
+        case .resumeTrip:
+            resume()
+            return true
+        case .callHelp, .openSettings, .goToDestination, .savedDestinations:
             return false
         default:
             guard let services else {
@@ -208,7 +211,7 @@ final class TripSessionViewModel {
         case .describeLocation:
             text = await services.locationContext.currentLocationDescription()
                 ?? "I couldn't find where you are. Check that Location is on for AccessAble, or try again outside."
-        case .pauseTrip, .callHelp:
+        case .pauseTrip, .resumeTrip, .callHelp, .openSettings, .goToDestination, .savedDestinations:
             return
         }
         await say(text, category: .ambient)

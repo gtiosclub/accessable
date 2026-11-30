@@ -3,78 +3,72 @@ import SwiftUI
 enum TripControl: Hashable {
     case callHelp
     case microphone
-    case pauseTrip
+    case exitTrip
 }
 
-/// Bottom panel on the trip screen: Call Help, microphone, Pause Trip.
-/// Controls in `disabled` are dimmed and inert (used by the tutorial).
+/// Bottom panel on the trip screen (Figma "Bottom Nav"): Call Help, microphone, Exit Trip.
+/// Exit Trip opens the Trip Paused card, where the trip can be continued or ended.
+/// Controls in `disabled` are dimmed and inert.
 struct TripControlPanel: View {
     var isMicMuted: Bool
     var disabled: Set<TripControl> = []
     var onCallHelp: () -> Void = {}
     var onMicrophone: () -> Void = {}
-    var onPauseTrip: () -> Void = {}
+    var onExitTrip: () -> Void = {}
 
     var body: some View {
         VStack(spacing: 16) {
-            HStack(spacing: 14) {
+            HStack(spacing: 16) {
                 Button("Call Help", action: onCallHelp)
                     .buttonStyle(.pill(.primary))
                     .disabled(disabled.contains(.callHelp))
                     .accessibilityHint("Video call a volunteer")
 
-                CircleIconButton(
-                    systemImage: isMicMuted ? "mic.slash" : "mic.fill",
-                    label: isMicMuted ? "Unmute microphone" : "Mute microphone",
-                    hint: "Lets the AI agent hear your commands and questions",
-                    fill: Theme.red,
-                    foreground: .white,
-                    diameter: 56,
-                    action: onMicrophone
-                )
-                .disabled(disabled.contains(.microphone))
+                MicButton(isMuted: isMicMuted, action: onMicrophone)
+                    .disabled(disabled.contains(.microphone))
             }
-            Button("Pause Trip", action: onPauseTrip)
+            Button("Exit Trip", action: onExitTrip)
                 .buttonStyle(.pill(.destructive))
-                .disabled(disabled.contains(.pauseTrip))
-                .accessibilityHint("Opens settings, continue, exit, and call help")
+                .disabled(disabled.contains(.exitTrip))
+                .accessibilityHint("Pauses the trip and opens settings, continue, exit, and call help")
         }
-        .padding(.horizontal, 24)
-        .padding(.top, 24)
-        .padding(.bottom, 12)
+        .padding(24)
         .background(
-            UnevenRoundedRectangle(topLeadingRadius: 36, topTrailingRadius: 36, style: .continuous)
-                .fill(Theme.panel)
+            UnevenRoundedRectangle(topLeadingRadius: 40, topTrailingRadius: 40, style: .continuous)
+                .fill(.black)
                 .ignoresSafeArea(edges: .bottom)
         )
     }
 }
 
-/// Stack of recent spoken announcements above the control panel. Newest is at the bottom;
-/// older ones fade.
+/// Stack of recent spoken announcements above the control panel (Figma "Instructions").
+/// Newest is at the bottom at full strength; older ones fade.
 struct AnnouncementStack: View {
     let announcements: [TripAnnouncement]
 
     var body: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: 16) {
             ForEach(Array(announcements.enumerated()), id: \.element.id) { index, announcement in
-                let isOld = index < announcements.count - 2
+                let isOld = index < announcements.count - 1
+                let isWarning = announcement.kind == .warning
                 Text(announcement.text)
-                    .font(.callout.weight(.medium))
-                    .foregroundStyle(announcement.kind == .warning ? .white : .black)
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(isWarning ? .white : .black)
                     .multilineTextAlignment(.leading)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 20)
-                    .padding(.vertical, 10)
+                    .padding(.horizontal, 24)
+                    .padding(.vertical, 8)
                     .background(
-                        announcement.kind == .warning ? Theme.red : Theme.cyan,
-                        in: RoundedRectangle(cornerRadius: 22, style: .continuous)
+                        isWarning ? Theme.red : Theme.goodButton,
+                        in: RoundedRectangle(cornerRadius: 16, style: .continuous)
                     )
+                    .frame(maxWidth: 354)
                     .opacity(isOld ? 0.7 : 1)
-                    .accessibilityLabel(announcement.kind == .warning ? "Warning: \(announcement.text)" : announcement.text)
+                    .accessibilityLabel(isWarning ? "Warning: \(announcement.text)" : announcement.text)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
+        .frame(maxWidth: .infinity)
         .animation(.easeOut(duration: 0.25), value: announcements)
     }
 }
@@ -82,7 +76,7 @@ struct AnnouncementStack: View {
 #Preview {
     ZStack(alignment: .bottom) {
         CameraBackdrop()
-        VStack(spacing: 12) {
+        VStack(spacing: 16) {
             AnnouncementStack(announcements: SampleContent.initialAnnouncements).padding(.horizontal, 24)
             TripControlPanel(isMicMuted: true)
         }

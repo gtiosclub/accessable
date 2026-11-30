@@ -1,12 +1,13 @@
 import SwiftUI
 
-/// Owner: Maps (2.x). Steps through route options to a place, one card at a time.
+/// Owner: Maps (2.x). Steps through route options to a place, one card at a time, over the map.
 struct RoutePickerView: View {
     @Environment(AppRouter.self) private var router
     let place: SamplePlace
     let routes: [SampleRoute]
     let origin: SamplePlace?
     @State private var index = 0
+    @State private var showsSteps = false
 
     init(place: SamplePlace, mode: RoutePlanMode, origin: SamplePlace? = nil) {
         self.place = place
@@ -16,50 +17,61 @@ struct RoutePickerView: View {
 
     var body: some View {
         ZStack(alignment: .bottom) {
-            CameraBackdrop()
+            CampusMap()
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
             ScrollView {
                 BottomCard {
-                    Text("Destination: \(place.name)")
-                        .font(.subheadline)
-                    Text(routeTitle)
-                        .font(.title2.bold())
-                        .accessibilityAddTraits(.isHeader)
-                    Text("\(route.minutes) minute walk")
-                        .font(.title2)
-                    RouteStepsList(steps: route.steps)
-                        .padding(.top, 4)
-                    VStack(spacing: 14) {
-                        Button("Pick Route") {
-                            Haptics.play(.success)
-                            router.push(.trip(TripPlan(place: place, route: route, isRecording: false, origin: origin)))
+                    VStack(alignment: .leading, spacing: 8) {
+                        PlaceTitle(place: place)
+                        FlowLayout(spacing: 10) {
+                            RouteTag(text: route.isRecorded ? "\(route.minutes) min walk" : "\(route.minutes) mins")
+                            ForEach(route.tags, id: \.self) { RouteTag(text: $0) }
                         }
-                        .buttonStyle(.pill(.primary))
-                        .accessibilityHint("Starts walking this route")
-
-                        HStack(spacing: 16) {
-                            Button("Last Route") { pick(index - 1) }
-                                .buttonStyle(.pill(.outline))
-                                .disabled(index == 0)
-                            Button("Next Route") { pick(index + 1) }
-                                .buttonStyle(.pill(.primary))
-                                .disabled(index == routes.count - 1)
-                        }
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel(routeSummary)
                     }
-                    .padding(.top, 8)
+                    StepsDisclosure(steps: route.steps, isExpanded: $showsSteps)
+
+                    Button("Pick Route") {
+                        Haptics.play(.success)
+                        router.push(.trip(TripPlan(place: place, route: route, isRecording: false, origin: origin)))
+                    }
+                    .buttonStyle(.pill(.primary))
+                    .accessibilityHint("Starts walking this route")
+
+                    HStack(spacing: 16) {
+                        Button("Last Route") { pick(index - 1) }
+                            .buttonStyle(.pill(.outline))
+                            .disabled(index == 0)
+                        Button("Next Route") { pick(index + 1) }
+                            .buttonStyle(.pill(.primary))
+                            .disabled(index == routes.count - 1)
+                    }
+
+                    // Not in the Figma frame, but with the navigation bar hidden this is the only way back.
                     Button("Back") { router.pop() }
                         .buttonStyle(.plain)
-                        .font(.subheadline)
+                        .font(.body)
+                        .foregroundStyle(Theme.textOffWhite)
                         .frame(maxWidth: .infinity, minHeight: AccessibilityMetrics.minimumTapTarget)
                 }
-                .foregroundStyle(.white)
             }
             .defaultScrollAnchor(.bottom)
             .scrollBounceBehavior(.basedOnSize)
+            // Carries the card's black under the home indicator, where the scroll content stops.
+            .background {
+                VStack(spacing: 0) {
+                    Spacer()
+                    Color.black.frame(height: 100)
+                }
+                .ignoresSafeArea(edges: .bottom)
+            }
         }
         .toolbar(.hidden, for: .navigationBar)
         .accessibilityAction(.escape) { router.pop() }
         .onChange(of: index) {
-            AccessibilityNotification.Announcement("Route \(index + 1) of \(routes.count): \(routeTitle), \(route.minutes) minute walk").post()
+            AccessibilityNotification.Announcement(routeSummary).post()
         }
     }
 
@@ -70,8 +82,11 @@ struct RoutePickerView: View {
         index = newIndex
     }
 
-    private var routeTitle: String {
-        route.isRecorded ? "Recorded Route: \(route.title)" : route.title
+    /// "Route 1 of 3: Fastest Route, 16 minute walk, Fastest, More Stairs"
+    private var routeSummary: String {
+        let title = route.isRecorded ? "Recorded Route: \(route.title)" : route.title
+        let facts = (["\(route.minutes) minute walk"] + route.tags.filter { $0 != "Recorded Route" }).joined(separator: ", ")
+        return "Route \(index + 1) of \(routes.count): \(title), \(facts)"
     }
 }
 

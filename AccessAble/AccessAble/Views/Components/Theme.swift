@@ -3,10 +3,10 @@ import UIKit
 
 /// Colors from the AccessAble design.
 enum Theme {
-    /// Primary action fill. Black text on it.
-    static let cyan = Color(red: 0.76, green: 0.97, blue: 0.96)
-    /// Destructive / urgent fill. White text on it (4.6:1).
-    static let red = Color(red: 0.78, green: 0.29, blue: 0.26)
+    /// Figma "v2-good-button-color": primary action fill. Black text on it.
+    static let cyan = goodButton
+    /// Figma "v2-descructive-color": destructive / urgent fill. White text on it (4.6:1).
+    static let red = Color(hex: 0xD53F3D)
     static let navy = Color(red: 0.12, green: 0.16, blue: 0.23)
     /// Bottom control panel behind Call Help / Pause Trip.
     static let panel = Color(white: 0.2)
@@ -19,13 +19,24 @@ enum Theme {
     static let textOffWhite = Color(white: 0.94)
     /// Figma "dark-drey": card fill on the Settings page.
     static let darkGrey = Color(hex: 0x383838)
-    /// Figma "v2-good-button-color": separators and the selected choice on the Settings page.
+    /// Figma "v2-good-button-color": primary buttons, route tags, separators, selected choices.
     static let goodButton = Color(hex: 0xB1FCF9)
+    /// Figma "neutral-light-grey": the From / To labels and empty search fields.
+    static let lightGrey = Color(hex: 0xD6D6D6)
+    /// Outline of the search fields.
+    static let fieldBorder = Color(hex: 0xEEEEEE)
+    /// Figma "neutral-dark-grey": the destination label on the trip map.
+    static let darkGreyLabel = Color(hex: 0x4F4F4F)
+    /// The "you are here" arrow on the trip map.
+    static let userArrow = Color(hex: 0x271EC5)
+    /// Ring around the Camera button when the trip shows the map.
+    static let cameraToggleBorder = Color(hex: 0xC4FDFA)
 }
 
 // MARK: - Buttons
 
-/// Full-width capsule button used across the redesigned screens.
+/// Full-width rounded button used across the redesigned screens (Figma "Button":
+/// Title2/Emphasized, 24 × 12 padding, 16 pt corners). Compact buttons stay capsules.
 struct PillButtonStyle: ButtonStyle {
     enum Kind { case primary, destructive, outline }
     enum Size { case regular, compact }
@@ -45,28 +56,34 @@ struct PillButtonStyle: ButtonStyle {
 
         var body: some View {
             configuration.label
-                .font(size == .regular ? .title3.weight(.semibold) : .title3)
+                .font(size == .regular ? .title2.bold() : .title3)
                 .multilineTextAlignment(.center)
                 .foregroundStyle(foreground)
-                .padding(.horizontal, size == .regular ? 20 : 18)
+                .padding(.horizontal, size == .regular ? 24 : 18)
                 .padding(.vertical, size == .regular ? 12 : 8)
                 .frame(maxWidth: size == .regular ? .infinity : nil)
                 .frame(minHeight: size == .regular ? 52 : AccessibilityMetrics.minimumTapTarget)
-                .background(background, in: Capsule())
+                .background(background, in: shape)
                 .overlay {
                     if kind == .outline {
-                        Capsule().strokeBorder(Theme.cyan, lineWidth: 2)
+                        shape.strokeBorder(Theme.goodButton, lineWidth: 2)
                     }
                 }
-                .contentShape(Capsule())
-                .opacity(isEnabled ? (configuration.isPressed ? 0.75 : 1) : Theme.dimmedOpacity)
+                .contentShape(shape)
+                .opacity(isEnabled ? (configuration.isPressed ? 0.75 : 1) : 0.5)
+        }
+
+        /// 16 pt corners; compact buttons use a radius past half their height, which SwiftUI
+        /// clamps to a capsule.
+        private var shape: RoundedRectangle {
+            RoundedRectangle(cornerRadius: size == .regular ? 16 : 100, style: .continuous)
         }
 
         private var foreground: Color {
             switch kind {
             case .primary: .black
-            case .destructive: .white
-            case .outline: Theme.textOffWhite
+            case .destructive: Theme.textOffWhite
+            case .outline: Theme.goodButton
             }
         }
 
@@ -86,14 +103,16 @@ extension ButtonStyle where Self == PillButtonStyle {
     }
 }
 
-/// Round icon button (settings, info, microphone, call, message).
+/// Round icon button (settings, voice commands, map / camera, call, message).
+/// Figma "Infomation button": 66 pt circle, 34 pt symbol.
 struct CircleIconButton: View {
     let systemImage: String
     let label: LocalizedStringKey
     var hint: LocalizedStringKey?
     var fill: Color = Theme.cyan
     var foreground: Color = .black
-    var diameter: CGFloat = 64
+    var border: Color?
+    var diameter: CGFloat = 66
     let action: () -> Void
 
     @Environment(\.isEnabled) private var isEnabled
@@ -101,10 +120,13 @@ struct CircleIconButton: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: systemImage)
-                .font(.system(size: diameter * 0.42, weight: .medium))
+                .font(.system(size: diameter * 0.515))
                 .foregroundStyle(foreground)
                 .frame(width: diameter, height: diameter)
                 .background(fill, in: Circle())
+                .overlay {
+                    if let border { Circle().strokeBorder(border, lineWidth: 3) }
+                }
                 .opacity(isEnabled ? 1 : Theme.dimmedOpacity)
                 .frame(minWidth: AccessibilityMetrics.minimumTapTarget, minHeight: AccessibilityMetrics.minimumTapTarget)
                 .contentShape(Circle())
@@ -115,33 +137,121 @@ struct CircleIconButton: View {
     }
 }
 
-/// The AccessAble mark: an eye with a sparkle, in a dark outlined circle.
+/// The AccessAble mark from Figma: an eye with a glowing sparkle in a dark circle.
+/// The `AppLogo` image set is rendered from the Figma SVG (its glow uses SVG filters,
+/// which asset-catalog vectors can't draw).
 struct AppLogo: View {
-    var size: CGFloat = 170
+    var size: CGFloat = 155
 
     var body: some View {
-        ZStack {
-            Circle()
-                .fill(RadialGradient(
-                    colors: [Color(white: 0.36), Color(white: 0.12)],
-                    center: .center, startRadius: 0, endRadius: size / 2
-                ))
-            Image(systemName: "eye")
-                .resizable()
-                .scaledToFit()
-                .fontWeight(.semibold)
-                .foregroundStyle(Color(white: 0.8))
-                .frame(width: size * 0.62)
-            Image(systemName: "sparkle")
-                .resizable()
-                .scaledToFit()
-                .foregroundStyle(Theme.sparkle)
-                .shadow(color: Theme.sparkle.opacity(0.8), radius: size * 0.06)
-                .frame(width: size * 0.42)
+        Image("AppLogo")
+            .resizable()
+            .scaledToFit()
+            .frame(width: size, height: size)
+            .accessibilityHidden(true)
+    }
+}
+
+/// Red round microphone button (Figma "Mute"): 38 pt symbol area, 4 pt padding, 3 pt ring.
+struct MicButton: View {
+    var isMuted: Bool
+    var hint: LocalizedStringKey = "Lets the AI agent hear your commands and questions"
+    let action: () -> Void
+
+    @Environment(\.isEnabled) private var isEnabled
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: isMuted ? "mic.slash" : "mic.fill")
+                .font(.system(size: 26))
+                .foregroundStyle(Theme.textOffWhite)
+                .frame(width: 38, height: 38)
+                .padding(4)
+                .background(Theme.red, in: Circle())
+                .overlay(Circle().strokeBorder(Theme.red, lineWidth: 3))
+                .padding(3)
+                .opacity(isEnabled ? 1 : Theme.dimmedOpacity)
+                .frame(minWidth: AccessibilityMetrics.minimumTapTarget, minHeight: AccessibilityMetrics.minimumTapTarget)
+                .contentShape(Circle())
         }
-        .frame(width: size, height: size)
-        .overlay(Circle().strokeBorder(.white, lineWidth: 3))
-        .accessibilityHidden(true)
+        .buttonStyle(.plain)
+        .accessibilityLabel(isMuted ? "Unmute microphone" : "Mute microphone")
+        .accessibilityHint(hint)
+    }
+}
+
+/// Outlined label for a route's facts ("16 min walk", "More Stairs", "Recorded Route").
+struct RouteTag: View {
+    let text: String
+
+    var body: some View {
+        Text(text)
+            .font(.title2)
+            .foregroundStyle(Theme.goodButton)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 2)
+            .overlay(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .strokeBorder(Theme.goodButton, lineWidth: 2)
+            )
+    }
+}
+
+/// Place name in Title1 with its address underneath, at the top of the route cards.
+struct PlaceTitle: View {
+    let place: SamplePlace
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(place.name)
+                .font(.title.bold())
+                .accessibilityAddTraits(.isHeader)
+            Text(place.address)
+                .font(.body)
+        }
+        .foregroundStyle(Theme.textOffWhite)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// Collapsible "Steps" box on the route cards. Collapsed it is one row with a chevron.
+struct StepsDisclosure: View {
+    let steps: [SampleRouteStep]
+    @Binding var isExpanded: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Button {
+                Haptics.play(.selection)
+                withAnimation(.easeInOut(duration: 0.2)) { isExpanded.toggle() }
+            } label: {
+                HStack(spacing: 10) {
+                    Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
+                        .font(.title2)
+                        .frame(width: 22)
+                        .accessibilityHidden(true)
+                    Text("Steps")
+                        .font(.title2.bold())
+                    Spacer(minLength: 0)
+                }
+                .frame(minHeight: AccessibilityMetrics.minimumTapTarget - 8)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityValue(isExpanded ? "Expanded" : "Collapsed")
+            .accessibilityHint(isExpanded ? "Hides the steps" : "Shows the steps")
+
+            if isExpanded {
+                RouteStepsList(steps: steps)
+                    .padding(.bottom, 8)
+                    .transition(.opacity)
+            }
+        }
+        .foregroundStyle(Theme.textOffWhite)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 4)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Theme.darkGrey, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
     }
 }
 
@@ -169,11 +279,11 @@ struct ScreenHeader: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 8) {
             Button(action: onBack) {
                 Image(systemName: "chevron.left")
-                    .font(.title.weight(.semibold))
-                    .foregroundStyle(.white)
+                    .font(.largeTitle.bold())
+                    .foregroundStyle(Theme.textOffWhite)
                     .minimumTapTarget()
             }
             .buttonStyle(.plain)
@@ -191,20 +301,19 @@ struct ScreenHeader: View {
     }
 }
 
-/// Black card with rounded top corners that sits on the bottom edge.
+/// Black card with 40 pt top corners that sits on the bottom edge (Figma "choice").
 struct BottomCard<Content: View>: View {
+    var spacing: CGFloat = 16
     @ViewBuilder let content: Content
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: spacing) {
             content
         }
-        .padding(.horizontal, 24)
-        .padding(.top, 28)
-        .padding(.bottom, 16)
+        .padding(24)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
-            UnevenRoundedRectangle(topLeadingRadius: 32, topTrailingRadius: 32, style: .continuous)
+            UnevenRoundedRectangle(topLeadingRadius: 40, topTrailingRadius: 40, style: .continuous)
                 .fill(.black)
                 .ignoresSafeArea(edges: .bottom)
         )
@@ -213,10 +322,10 @@ struct BottomCard<Content: View>: View {
 
 /// Light-gray rounded square where a place photo will go.
 struct PlaceThumbnail: View {
-    var size: CGFloat = 72
+    var size: CGFloat = 80
 
     var body: some View {
-        RoundedRectangle(cornerRadius: 14, style: .continuous)
+        RoundedRectangle(cornerRadius: 16, style: .continuous)
             .fill(Theme.placeholder)
             .frame(width: size, height: size)
             .accessibilityHidden(true)
@@ -231,15 +340,15 @@ struct RatingView: View {
     var body: some View {
         HStack(spacing: 8) {
             Text(rating, format: .number.precision(.fractionLength(1)))
-            HStack(spacing: 2) {
+            HStack(spacing: 4) {
                 ForEach(0..<5, id: \.self) { index in
                     Image(systemName: symbol(for: index))
                 }
             }
             Text(verbatim: "(\(reviewCount))")
         }
-        .font(.subheadline)
-        .foregroundStyle(.white)
+        .font(.body)
+        .foregroundStyle(Theme.textOffWhite)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Rated \(rating.formatted(.number.precision(.fractionLength(1)))) out of 5, \(reviewCount) reviews")
     }

@@ -2,8 +2,8 @@ import CoreLocation
 import SwiftUI
 
 /// Owner: Maps (2.x) + Interaction (3.x). The walking screen: the live camera or the map,
-/// spoken announcements as red (obstacles) and blue (directions) bars, and Call Help /
-/// microphone / Pause Trip.
+/// spoken announcements as red (obstacles) and cyan (directions) bars, and Call Help /
+/// microphone / Exit Trip. Exit Trip pauses and opens the Trip Paused card, which ends it.
 ///
 /// With services it walks a real trip (`TripSessionViewModel`): the camera behind it is the
 /// real camera pipeline, with none of the camera screen's own controls, and obstacle
@@ -23,54 +23,61 @@ struct ActiveTripView: View {
         ZStack(alignment: .bottom) {
             background
 
-            VStack(spacing: 10) {
-                topBar
-                    .padding(.horizontal, 24)
-                if let status = session.directionsStatus {
-                    Text(status)
-                        .font(.subheadline.weight(.medium))
-                        .foregroundStyle(.white)
-                        .multilineTextAlignment(.center)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 8)
-                        .background(.black.opacity(0.7), in: Capsule())
+            VStack(spacing: 16) {
+                VStack(spacing: 10) {
+                    topBar
                         .padding(.horizontal, 24)
-                        .accessibilityAddTraits(.updatesFrequently)
+                        .padding(.vertical, 8)
+                    if let status = session.directionsStatus {
+                        Text(status)
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(.white)
+                            .multilineTextAlignment(.center)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 8)
+                            .background(.black.opacity(0.7), in: Capsule())
+                            .padding(.horizontal, 24)
+                            .accessibilityAddTraits(.updatesFrequently)
+                    }
                 }
+                .accessibilityHidden(session.isRouteBlocked || session.isPaused)
 
                 Spacer()
 
-                AnnouncementStack(announcements: session.announcements)
-                    .padding(.horizontal, 24)
-                if let state = voiceState {
-                    voiceCaption(state)
-                        .padding(.horizontal, 24)
-                        .transition(.opacity)
+                if session.isRouteBlocked {
+                    // Route Blocked Ahead replaces the panel: the user has to choose before going on.
+                    RouteBlockedCard(
+                        postsAnnouncement: !session.isSpokenByEngine,
+                        onCallHelp: callHelp,
+                        onReroute: {
+                            Haptics.play(.selection)
+                            session.reroute()
+                        },
+                        onExit: pauseTrip,
+                        onContinue: continueWalking
+                    )
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                } else {
+                    VStack(spacing: 16) {
+                        AnnouncementStack(announcements: session.announcements)
+                            .padding(.horizontal, 24)
+                        if let state = voiceState {
+                            voiceCaption(state)
+                                .padding(.horizontal, 24)
+                                .transition(.opacity)
+                        }
+                        TripControlPanel(
+                            isMicMuted: session.isMicOff,
+                            onCallHelp: callHelp,
+                            onMicrophone: {
+                                Haptics.play(.selection)
+                                Task { await session.toggleMicrophone() }
+                            },
+                            onExitTrip: pauseTrip
+                        )
+                    }
+                    .accessibilityHidden(session.isPaused)
                 }
-                TripControlPanel(
-                    isMicMuted: session.isMicOff,
-                    onCallHelp: callHelp,
-                    onMicrophone: {
-                        Haptics.play(.selection)
-                        Task { await session.toggleMicrophone() }
-                    },
-                    onPauseTrip: pauseTrip
-                )
-            }
-            .accessibilityHidden(session.isRouteBlocked || session.isPaused)
-
-            if session.isRouteBlocked {
-                RouteBlockedScreen(
-                    postsAnnouncement: !session.isSpokenByEngine,
-                    onCallHelp: callHelp,
-                    onReroute: {
-                        Haptics.play(.selection)
-                        session.reroute()
-                    },
-                    onPause: pauseTrip,
-                    onContinue: continueWalking
-                )
-                .transition(.opacity)
             }
 
             if session.isPaused {
@@ -116,7 +123,7 @@ struct ActiveTripView: View {
             guard let announcement, !session.isSpokenByEngine else { return }
             AccessibilityNotification.Announcement(announcement.text).post()
         }
-        .sheet(isPresented: $showsCommands) {
+        .fullScreenCover(isPresented: $showsCommands) {
             VoiceCommandsSheet(
                 onTry: { command in
                     showsCommands = false
@@ -204,9 +211,12 @@ struct ActiveTripView: View {
     @ViewBuilder
     private var background: some View {
         if session.showsMap {
-            CampusMap(routeLine: session.directions?.route?.coordinates.map {
-                CLLocationCoordinate2D(latitude: $0.latitude, longitude: $0.longitude)
-            } ?? (services == nil ? SampleContent.sampleRouteLine : nil))
+            CampusMap(
+                routeLine: session.directions?.route?.coordinates.map {
+                    CLLocationCoordinate2D(latitude: $0.latitude, longitude: $0.longitude)
+                } ?? (services == nil ? SampleContent.sampleRouteLine : nil),
+                destination: session.plan.place
+            )
         } else if let services {
             LiveSceneView(services: services, mode: .walk, chrome: .cameraOnly)
         } else {
@@ -215,7 +225,9 @@ struct ActiveTripView: View {
     }
 
     private var topBar: some View {
-        HStack(spacing: 12) {
+        HStack(alignment: .top, spacing: 12) {
+            viewToggle
+            Spacer(minLength: 0)
             if session.plan.isRecording {
                 Label("Recording", systemImage: "record.circle")
                     .font(.subheadline.weight(.semibold))
@@ -223,63 +235,39 @@ struct ActiveTripView: View {
                     .padding(.horizontal, 12)
                     .padding(.vertical, 8)
                     .background(Theme.red, in: Capsule())
+                    .padding(.top, 14)
                     .accessibilityLabel("Recording route")
+                Spacer(minLength: 0)
             }
-            Spacer(minLength: 0)
-            viewSwitch
-            Spacer(minLength: 0)
-            CircleIconButton(systemImage: "info", label: "Voice commands") {
+            CircleIconButton(systemImage: "ear", label: "Voice commands") {
                 Haptics.play(.selection)
                 showsCommands = true
             }
         }
     }
 
-    /// Camera or map, also switched by a two-finger swipe or the VoiceOver action.
-    private var viewSwitch: some View {
-        Picker("View", selection: $session.showsMap.withSelectionHaptic()) {
-            Label("Camera", systemImage: "camera").tag(false)
-            Label("Map", systemImage: "map").tag(true)
+    /// Map pin on the camera; an outlined camera on the map. Also switched by a two-finger
+    /// swipe or the VoiceOver action.
+    @ViewBuilder
+    private var viewToggle: some View {
+        if session.showsMap {
+            CircleIconButton(
+                systemImage: "camera",
+                label: "Camera view",
+                hint: "Obstacle warnings continue in both views",
+                fill: .black,
+                foreground: Theme.goodButton,
+                border: Theme.cameraToggleBorder,
+                action: switchView
+            )
+        } else {
+            CircleIconButton(
+                systemImage: "mappin.and.ellipse",
+                label: "Map view",
+                hint: "Obstacle warnings continue in both views",
+                action: switchView
+            )
         }
-        .pickerStyle(.segmented)
-        .frame(maxWidth: 200)
-        .padding(4)
-        .background(.black.opacity(0.6), in: Capsule())
-        .accessibilityHint("Obstacle warnings continue in both views")
-    }
-}
-
-/// Route Blocked Ahead: takes the whole screen, since the user has to choose before going on.
-struct RouteBlockedScreen: View {
-    var postsAnnouncement = true
-    let onCallHelp: () -> Void
-    let onReroute: () -> Void
-    let onPause: () -> Void
-    let onContinue: () -> Void
-
-    var body: some View {
-        ZStack(alignment: .bottom) {
-            Color.black.opacity(0.85)
-                .ignoresSafeArea()
-                .accessibilityHidden(true)
-            VStack(spacing: 0) {
-                Spacer()
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .font(.system(size: 88, weight: .semibold))
-                    .foregroundStyle(Theme.red)
-                    .accessibilityHidden(true)
-                Spacer()
-                RouteBlockedCard(
-                    postsAnnouncement: postsAnnouncement,
-                    onCallHelp: onCallHelp,
-                    onReroute: onReroute,
-                    onPause: onPause,
-                    onContinue: onContinue
-                )
-            }
-        }
-        .accessibilityElement(children: .contain)
-        .accessibilityAddTraits(.isModal)
     }
 }
 
@@ -293,29 +281,33 @@ struct TripPausedCard: View {
     @AccessibilityFocusState private var isTitleFocused: Bool
 
     var body: some View {
-        VStack(spacing: 14) {
+        VStack(spacing: 16) {
             Text("Trip Paused")
                 .font(.largeTitle.bold())
                 .accessibilityAddTraits(.isHeader)
                 .accessibilityFocused($isTitleFocused)
             Text(message)
-                .font(.subheadline)
+                .font(.title2)
                 .multilineTextAlignment(.center)
             Button("Continue Walking", action: onContinue)
                 .buttonStyle(.pill(.primary))
             Button("Exit Trip", action: onExit)
                 .buttonStyle(.pill(.destructive))
                 .accessibilityHint(isRecording ? "Ends the trip and saves the recorded route" : "Ends the trip")
-            HStack(spacing: 14) {
+            HStack(spacing: 16) {
                 Button("Settings", action: onSettings)
                     .buttonStyle(.pill(.outline))
                 Button("Call Help", action: onCallHelp)
                     .buttonStyle(.pill(.outline))
             }
         }
-        .foregroundStyle(.white)
+        .foregroundStyle(Theme.textOffWhite)
         .padding(24)
         .background(.black, in: RoundedRectangle(cornerRadius: 32, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 32, style: .continuous)
+                .strokeBorder(Theme.textOffWhite, lineWidth: 3)
+        )
         .accessibilityElement(children: .contain)
         .accessibilityAddTraits(.isModal)
         .onAppear { isTitleFocused = true }
@@ -328,39 +320,45 @@ struct TripPausedCard: View {
     }
 }
 
+/// Route Blocked Ahead: replaces the bottom panel, since the user has to choose before going on.
 struct RouteBlockedCard: View {
     /// False when the announcement engine says "Route blocked ahead" itself.
     var postsAnnouncement = true
     let onCallHelp: () -> Void
     let onReroute: () -> Void
-    let onPause: () -> Void
+    /// Exit Trip: pauses and opens the Trip Paused card, as on the bottom panel.
+    let onExit: () -> Void
     let onContinue: () -> Void
 
     @AccessibilityFocusState private var isTitleFocused: Bool
 
     var body: some View {
         BottomCard {
-            VStack(spacing: 14) {
+            VStack(spacing: 16) {
                 Text("Route Blocked Ahead")
-                    .font(.title.bold())
+                    .font(.largeTitle.bold())
+                    .multilineTextAlignment(.center)
                     .accessibilityAddTraits(.isHeader)
                     .accessibilityFocused($isTitleFocused)
-                Text("Something is blocking the path ahead. Would you like a safer route?")
-                    .font(.subheadline)
+                Text("Would you like a safer route?")
+                    .font(.title2)
                     .multilineTextAlignment(.center)
                 Button("Call Help", action: onCallHelp)
                     .buttonStyle(.pill(.outline))
                 Button("Re-Route", action: onReroute)
                     .buttonStyle(.pill(.destructive))
                     .accessibilityHint("Finds a safer route")
-                Button("Pause Trip", action: onPause)
+                Button("Exit Trip", action: onExit)
                     .buttonStyle(.pill(.destructive))
+                    .accessibilityHint("Pauses the trip and asks whether to end it")
                 Button("Continue Walking", action: onContinue)
                     .buttonStyle(.pill(.primary))
             }
             .frame(maxWidth: .infinity)
         }
-        .foregroundStyle(.white)
+        .foregroundStyle(Theme.textOffWhite)
+        .accessibilityElement(children: .contain)
+        .accessibilityAddTraits(.isModal)
         .onAppear {
             isTitleFocused = true
             if postsAnnouncement {
