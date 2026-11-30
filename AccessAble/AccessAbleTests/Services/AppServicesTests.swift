@@ -104,4 +104,9 @@ struct AppServicesTests {
         let auth = AppServices.live(performance: PerformanceModeMonitor()).auth
         #expect(configured ? auth is FirebaseAuthService : auth is PlaceholderAuthService)
     }
+
+    @Test
+    func previewNeverPutsUpTheNFCScanSheet() {
+        #expect(AppServices.preview.tags is PlaceholderTagScanner)
+    }
 }

@@ -129,6 +129,33 @@ struct PlaceholderSceneProvider: SceneObservationProviding, SceneDescribing {
     }
 }
 
+/// Returns a couple of sample tags, spaced out, so the whole scan path — decode, phrase, speak —
+/// can be exercised in the Simulator and in previews, where CoreNFC does not exist at all. Two
+/// of them, because one press reading several tags is the point of the window.
+struct PlaceholderTagScanner: TagScanning {
+    var uris = [
+        "accessable://place?name=RM.%20342%20Chemistry%20Lab&kind=room",
+        "accessable://place?name=ELEVATOR",
+    ]
+    /// Stands in for the time it takes to move the phone from one plaque to the next.
+    var gap: Duration = .seconds(1.2)
+
+    func scans() -> AsyncThrowingStream<String, any Error> {
+        AsyncThrowingStream { continuation in
+            let task = Task {
+                for uri in uris {
+                    try? await Task.sleep(for: gap)
+                    guard !Task.isCancelled else { break }
+                    log.info("Placeholder tag scan: \(uri)")
+                    continuation.yield(uri)
+                }
+                continuation.finish()
+            }
+            continuation.onTermination = { _ in task.cancel() }
+        }
+    }
+}
+
 /// Emits one sample fix, heading, and granted permission so UI work can proceed without GPS. Replaced by 2.1.
 struct PlaceholderLocationProvider: LocationProvider {
     func locationSamples() -> AsyncStream<LocationSample> {

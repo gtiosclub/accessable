@@ -42,6 +42,8 @@ struct AppServices: Sendable {
     var callHistory: any CallHistoryProviding = PlaceholderCallHistory()
     /// Profile pictures (PROFILE-2).
     var avatars: any AvatarStore = PlaceholderAvatarStore()
+    /// NFC tags on doors, elevators and signs; the placeholder until live() sets the reader.
+    var tags: any TagScanning = PlaceholderTagScanner()
     /// The user's Ask AI ranking (T23), read by Ask AI per question. AppViewModel keeps it
     /// in step with the profile.
     var askAISettings = AskAISettings()
@@ -166,6 +168,7 @@ struct AppServices: Sendable {
             pauseCamera: { try analyzer?.pauseForCall() },
             resumeCamera: { try analyzer?.resumeAfterCall($0) }
         )
+        services.tags = liveTagScanner()
         return services
     }
 
@@ -192,6 +195,18 @@ struct AppServices: Sendable {
     /// How trips open the camera: the trip screen and `TripCameraCoordinator` both go through it.
     var tripCamera: TripCamera {
         TripCamera(scene: scene, geoTracking: geoTracking)
+    }
+
+    /// The NFC reader on a device; the sample tag only in the Simulator, where CoreNFC doesn't
+    /// exist. A device without a reader (an iPad) keeps the reader, which says it can't scan,
+    /// rather than reading out a sample place that isn't there.
+    @MainActor
+    private static func liveTagScanner() -> any TagScanning {
+        #if targetEnvironment(simulator)
+        return PlaceholderTagScanner()
+        #else
+        return NFCTagReader()
+        #endif
     }
 
     /// For SwiftUI previews and unit tests.

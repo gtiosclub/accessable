@@ -15,6 +15,18 @@ protocol CommandInterpreting: Sendable {
 }
 
 
+/// Reads NFC stickers the user holds their phone against, handing back each tag's raw URI for
+/// `TagPayload` to make sense of. Nothing here interprets a tag: a reader only reads.
+///
+/// One call opens one scan window and yields every tag read during it, so the user presses once
+/// and can then tap several plaques down a corridor. The system puts up its own sheet and closes
+/// it after about a minute, so this can neither poll in the background nor stay open for good.
+protocol TagScanning: Sendable {
+    /// Each tag's URI, in the order they were read. Finishes when the user closes the sheet.
+    /// - Throws: when the window times out, or the device or build cannot scan at all.
+    func scans() -> AsyncThrowingStream<String, any Error>
+}
+
 /// Anything that wants to tell the user something submits an event here. CV and Maps depend only on this.
 protocol AnnouncementSink: Sendable {
     func submit(_ event: AnnouncementEvent) async

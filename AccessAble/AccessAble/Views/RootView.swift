@@ -96,7 +96,7 @@ struct MainFlowView: View {
     var body: some View {
         @Bindable var router = router
         NavigationStack(path: $router.path) {
-            LandingView()
+            LandingView(services: app.services)
                 .navigationDestination(for: AppRoute.self) { route in
                     destination(for: route)
                 }

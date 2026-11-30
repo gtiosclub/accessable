@@ -13,6 +13,12 @@ struct LandingView: View {
     @State private var scanModel: PointToScanViewModel?
     @State private var showsCommands = false
     @State private var showsQuickSettings = false
+    @State private var tagScan: TagScanViewModel
+    private let intents = IntentsModel.shared
+
+    init(services: AppServices? = nil) {
+        _tagScan = State(initialValue: TagScanViewModel(services: services))
+    }
 
     var body: some View {
         VStack(spacing: 12) {
@@ -21,6 +27,7 @@ struct LandingView: View {
             if app.preferences.pointToScan {
                 muteScanButton
             }
+            scanButton
             searchButton
         }
         .padding(.horizontal, 24)
@@ -56,6 +63,13 @@ struct LandingView: View {
         }
         .onChange(of: app.preferences.pointToScan) { _, enabled in
             scanModel?.setEnabled(enabled)
+        }
+        // The Action button or a Siri shortcut can ask for a scan while this screen is the
+        // stack's root, whichever screen is on top of it.
+        .onChange(of: intents.scanRequested, initial: true) { _, requested in
+            guard requested else { return }
+            intents.scanRequested = false
+            Task { await tagScan.scan() }
         }
     }
 
@@ -112,7 +126,34 @@ struct LandingView: View {
             }
         }
     }
-    
+
+    /// Reads an NFC sticker on a door plaque, an elevator panel or a room number. The hint says
+    /// where the antenna is, because that is the part a blind user cannot see.
+    private var scanButton: some View {
+        VStack(spacing: 6) {
+            Button {
+                Task { await tagScan.scan() }
+            } label: {
+                Label(tagScan.isScanning ? "Reading…" : "Read Tag", systemImage: "wave.3.right")
+            }
+            .buttonStyle(.pill(.outline))
+            .disabled(tagScan.isScanning)
+            // "Read", not "Scan": Home also has Point to scan's "Mute scan".
+            .accessibilityLabel("Read a tag")
+            .accessibilityHint("Hold the top of your phone against a tagged door, elevator, or sign")
+
+            if let reading = tagScan.lastReading {
+                Text(reading)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    // Already spoken through the announcement engine; VoiceOver reading it
+                    // again would say it twice.
+                    .accessibilityHidden(true)
+            }
+        }
+    }
+
     private var searchButton: some View {
         Button("Search Destination") { router.push(.search) }
             .buttonStyle(.pill(.primary))
