@@ -113,7 +113,10 @@ final class SettingsViewModel {
     /// rest of the profile to that level's preset.
     func resetToDefaults() {
         profile = .preset(for: profile.visionLevel)
+        // Whether VoiceOver is on is a fact about the phone, not a preference to reset (T51).
+        let screenReader = preferences.usesSystemScreenReader
         preferences = .default
+        preferences.usesSystemScreenReader = screenReader
         performanceSetting = .automatic
         callerPreferences = CallerPreferences()
     }

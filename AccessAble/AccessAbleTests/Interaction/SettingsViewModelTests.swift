@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import UIKit
 @testable import AccessAble
 
 @MainActor
@@ -11,10 +12,17 @@ struct SettingsViewModelTests {
         return (AppViewModel(defaults: defaults, services: .preview), defaults)
     }
 
+    /// `.default` with the screen reader as the phone has it: that one follows VoiceOver (T51).
+    private var livePreferences: SettingsPreferences {
+        var preferences = SettingsPreferences.default
+        preferences.usesSystemScreenReader = UIAccessibility.isVoiceOverRunning
+        return preferences
+    }
+
     @Test
     func newUserStartsWithDefaultPreferences() {
         let (app, _) = makeApp()
-        #expect(app.preferences == .default)
+        #expect(app.preferences == livePreferences)
     }
 
     @Test
@@ -115,7 +123,7 @@ struct SettingsViewModelTests {
         viewModel.resetToDefaults()
 
         #expect(viewModel.profile == .lowVision)
-        #expect(viewModel.preferences == .default)
+        #expect(viewModel.preferences == livePreferences)
         #expect(viewModel.performanceSetting == .automatic)
         #expect(viewModel.minimumDanger == .medium)
         #expect(viewModel.warningDistance == 2.5)
