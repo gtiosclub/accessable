@@ -91,9 +91,12 @@ final class SettingsViewModel {
         // A preset sets how guidance is delivered, not what the user wants to hear about.
         let priorities = profile.aiPriorities
         let units = profile.distanceUnits
+        let alerts = profile.alertFilter
         profile = .preset(for: level)
         profile.aiPriorities = priorities
         profile.distanceUnits = units
+        // What the user chose to be warned about (Settings → Obstacle Warnings) stays too.
+        profile.alertFilter = alerts
     }
 
     /// Drag-to-reorder for the Ask AI ranking (T23).

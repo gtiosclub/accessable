@@ -431,7 +431,7 @@ struct LiveSceneView: View {
             .pickerStyle(.menu)
             Picker("Warn me within", selection: $app.profile.alertFilter.maximumDistance.withSelectionHaptic()) {
                 ForEach(AlertFilter.distanceChoices, id: \.self) { distance in
-                    Text(AlertFilter.distanceLabel(distance, usesMetricUnits: app.preferences.usesMetricUnits)).tag(distance)
+                    Text(AlertFilter.distanceLabel(distance, usesMetricUnits: app.profile.distanceUnits.system() == .metric)).tag(distance)
                 }
             }
             .pickerStyle(.menu)
@@ -451,7 +451,7 @@ struct LiveSceneView: View {
         .accessibilityLabel("Alerts")
         .accessibilityValue(
             "\(app.profile.alertFilter.minimumDanger.displayName), within "
-                + AlertFilter.distanceLabel(app.profile.alertFilter.maximumDistance, usesMetricUnits: app.preferences.usesMetricUnits, spoken: true)
+                + AlertFilter.distanceLabel(app.profile.alertFilter.maximumDistance, usesMetricUnits: app.profile.distanceUnits.system() == .metric, spoken: true)
                 + (app.profile.channels.contains(.haptics) ? ", vibration on" : ", vibration off")
                 + (app.profile.channels.contains(.spatialAudio) ? ", sound cues on" : ", sound cues off")
         )

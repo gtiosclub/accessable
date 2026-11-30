@@ -41,6 +41,19 @@ struct GuidanceProfileTests {
         UserDefaults().removePersistentDomain(forName: "GuidanceProfileTests")
     }
 
+    // Settings → Obstacle Warnings is what the user chose to hear about, not part of the preset
+    @Test
+    func presetKeepsTheObstacleWarningChoices() {
+        let app = AppViewModel(defaults: UserDefaults(suiteName: "GuidanceProfileTests")!, services: .preview)
+        let settings = SettingsViewModel(app: app)
+        let chosen = AlertFilter(minimumDanger: .critical, maximumDistance: 4)
+        app.profile.alertFilter = chosen
+        settings.applyPreset(.sighted)
+        #expect(app.profile.visionLevel == .sighted)
+        #expect(app.profile.alertFilter == chosen)
+        UserDefaults().removePersistentDomain(forName: "GuidanceProfileTests")
+    }
+
     @Test
     func presetKeepsTheRanking() {
         let app = AppViewModel(defaults: UserDefaults(suiteName: "GuidanceProfileTests")!, services: .preview)
