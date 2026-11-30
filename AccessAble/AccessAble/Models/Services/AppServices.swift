@@ -67,6 +67,8 @@ struct AppServices: Sendable {
     /// What an answer the user asked for includes (T50). AppViewModel keeps it in step with
     /// the profile.
     var descriptionSettings = DescriptionSettings()
+    /// Auto Repeat for navigation instructions (T49). AppViewModel keeps it in step with the profile.
+    var repeatSettings = RepeatSettings()
 
     /// Real services used by the app. Swap each placeholder as the owning subteam ships.
     @MainActor
@@ -170,7 +172,8 @@ struct AppServices: Sendable {
             distances: distanceSettings,
             recorder: services.tripRecorder,
             savedTrips: services.savedTrips,
-            battery: BatteryMonitor(battery: DeviceBattery())
+            battery: BatteryMonitor(battery: DeviceBattery()),
+            repeats: services.repeatSettings
         )
 
         let analyzer = scene as? ARSceneAnalyzer

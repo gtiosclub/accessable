@@ -600,7 +600,8 @@ private struct Harness {
         distances: DistanceSettings = DistanceSettings(units: .metres),
         recorder: TripRecorder? = nil,
         savedTripsDirectory: URL? = nil,
-        battery: (reading: any BatteryReading, clock: ManualClock)? = nil
+        battery: (reading: any BatteryReading, clock: ManualClock)? = nil,
+        autoRepeat: AutoRepeat = .onlyWhenAsked
     ) throws {
         let route = try route ?? cornerRoute()
         self.route = route
@@ -615,6 +616,7 @@ private struct Harness {
             recorder: recorder,
             savedTrips: savedTrips,
             battery: battery.map { BatteryMonitor(battery: $0.reading, clock: $0.clock) },
+            repeats: RepeatSettings(autoRepeat: autoRepeat),
             now: { [clock] in clock.date() },
             clock: clock
         )
@@ -3732,5 +3734,64 @@ struct TripManagerReportQuestionTests {
         // asked again, since it is a new trip, but not the first trip's question replayed
         #expect(asked.map(\.report.id) == ["passed"])
         #expect(asked[0].askedAt > restartedAt)
+    }
+}
+
+// MARK: T49 auto-repeat (ported from PR #303)
+
+@Suite(.timeLimit(.minutes(1)))
+struct TripAutoRepeatTests {
+    /// Starts the trip and waits for the start announcement.
+    private func started(_ autoRepeat: AutoRepeat) async throws -> Harness {
+        let harness = try Harness(autoRepeat: autoRepeat)
+        await harness.start()
+        // the start delay and the watchdog
+        try await harness.waitForSleepers(2)
+        harness.clock.advance(by: 0.75)
+        _ = await harness.engine.waitForCount(1)
+        return harness
+    }
+
+    @Test
+    func itSaysTheCurrentInstructionWithAnUpdatedDistance() async throws {
+        let harness = try await started(.twice)
+        // 20 s of walking after the start; the repeat lands about 28 m in
+        await harness.walk(from: 0, to: 30)
+        let events = await harness.engine.waitForCount(2)
+        let repeated = events[1]
+        #expect(repeated.text.hasPrefix("In about 70 metres, turn right onto Ferst Drive"))
+        #expect(repeated.priority == .normal)
+        #expect(repeated.category == .maneuver)
+    }
+
+    @Test
+    func itStopsAfterTheChosenCount() async throws {
+        let harness = try await started(.once)
+        // 35 s with no new cue: one repeat, not two
+        await harness.walk(from: 0, to: 50)
+        _ = await harness.engine.waitForCount(2)
+        let texts = await harness.engine.texts
+        #expect(texts.count == 2)
+        #expect(texts[1].contains("turn right onto Ferst Drive"))
+    }
+
+    @Test
+    func itIsOffByDefault() async throws {
+        let harness = try await started(.onlyWhenAsked)
+        await harness.walk(from: 0, to: 50)
+        #expect(await harness.engine.texts.count == 1)
+    }
+
+    @Test
+    func pausingOrEndingCancelsIt() async throws {
+        let harness = try await started(.threeTimes)
+        // the watchdog and the repeat timer
+        try await harness.waitForSleepers(2)
+        await harness.manager.pauseTrip()
+        await harness.manager.endTrip()
+        harness.clock.advance(by: 60)
+        let texts = await harness.engine.texts
+        #expect(texts.count == 3)
+        #expect(texts[1...] == ["Trip paused.", "Trip ended."])
     }
 }

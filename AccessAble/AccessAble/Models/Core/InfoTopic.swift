@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 
 // Phase 0 shared contract for announcement preferences (3.3 / task T50).
 //
@@ -58,5 +59,21 @@ enum AutoRepeat: String, Codable, CaseIterable, Sendable {
         case .twice: 2
         case .threeTimes: 3
         }
+    }
+}
+
+/// The Auto Repeat choice, read by `TripManager` each time it schedules a repeat (T49).
+/// AppViewModel keeps it in step with the profile, so a change in Settings applies to the
+/// next instruction.
+final class RepeatSettings: Sendable {
+    private let state: Mutex<AutoRepeat>
+
+    init(autoRepeat: AutoRepeat = .onlyWhenAsked) {
+        state = Mutex(autoRepeat)
+    }
+
+    var autoRepeat: AutoRepeat {
+        get { state.withLock { $0 } }
+        set { state.withLock { $0 = newValue } }
     }
 }

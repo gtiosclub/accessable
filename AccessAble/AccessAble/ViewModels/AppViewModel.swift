@@ -20,6 +20,7 @@ final class AppViewModel {
             services.runtimeSettings.usesMetricUnits = profile.distanceUnits.system() == .metric
             Self.applyHaptics(profile)
             services.descriptionSettings.profile = profile
+            services.repeatSettings.autoRepeat = profile.autoRepeat
             Task { await services.announcements.updateProfile(profile) }
         }
     }
@@ -96,6 +97,7 @@ final class AppViewModel {
         self.services.runtimeSettings.usesMetricUnits = profile.distanceUnits.system() == .metric
         Self.applyHaptics(profile)
         self.services.descriptionSettings.profile = profile
+        self.services.repeatSettings.autoRepeat = profile.autoRepeat
         let announcements = self.services.announcements
         Task { await announcements.updateProfile(profile) }
 

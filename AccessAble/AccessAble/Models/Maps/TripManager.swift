@@ -38,6 +38,8 @@ actor TripManager: TripStateProviding {
     /// Nil where the battery isn't watched, as in tests of everything else. Its warnings are spoken from here, so
     /// they wait for the start announcement and are recorded.
     private let battery: BatteryMonitor?
+    /// How many times the latest instruction is said again by itself (T49).
+    private let repeats: RepeatSettings
     private let now: @Sendable () -> Date
     private let clock: any Clock<Duration>
 
@@ -78,6 +80,7 @@ actor TripManager: TripStateProviding {
     private var landmarkTask: Task<Void, Never>?
     private var headingTask: Task<Void, Never>?
     private var reportTask: Task<Void, Never>?
+    private var repeatTask: Task<Void, Never>?
     private var cueChecks: [Task<Void, Never>] = []
 
     /// Turn cues submitted and waiting for their delivery check, and those of them the engine has delivered.
@@ -192,6 +195,7 @@ actor TripManager: TripStateProviding {
         recorder: TripRecorder? = nil,
         savedTrips: SavedTripStore? = nil,
         battery: BatteryMonitor? = nil,
+        repeats: RepeatSettings = RepeatSettings(),
         now: @escaping @Sendable () -> Date = { .now },
         clock: any Clock<Duration> = ContinuousClock()
     ) {
@@ -207,6 +211,7 @@ actor TripManager: TripStateProviding {
         self.recorder = recorder
         self.savedTrips = savedTrips
         self.battery = battery
+        self.repeats = repeats
         self.now = now
         self.clock = clock
         states.send(TripState(phase: .planning, updatedAt: now()))
@@ -392,7 +397,7 @@ actor TripManager: TripStateProviding {
 
     private func cancelTasks() {
         for task in [trackingTask, deliveryTask, startTask, watchdogTask, rerouteTask, landmarkTask, headingTask,
-                     reportTask] {
+                     reportTask, repeatTask] {
             task?.cancel()
         }
         for task in cueChecks {
@@ -401,6 +406,7 @@ actor TripManager: TripStateProviding {
         landmarkTask = nil
         headingTask = nil
         reportTask = nil
+        repeatTask = nil
         trackingTask = nil
         deliveryTask = nil
         startTask = nil
@@ -514,7 +520,7 @@ actor TripManager: TripStateProviding {
     private func arrive(at time: Date, generation: Int) async {
         savedTrips?.clear()
         // the heading only words guidance, and the compass runs while it is subscribed
-        for task in [watchdogTask, rerouteTask, deliveryTask, headingTask, reportTask] {
+        for task in [watchdogTask, rerouteTask, deliveryTask, headingTask, reportTask, repeatTask] {
             task?.cancel()
         }
         for task in cueChecks {
@@ -1278,6 +1284,49 @@ actor TripManager: TripStateProviding {
     private func submit(_ event: AnnouncementEvent) async {
         recorder?.record(announcement: event.text, at: event.createdAt)
         await announcements.submit(event)
+        // GPS and battery warnings are .system, so they don't restart the repeats
+        if event.category == .maneuver { restartRepeats() }
+    }
+
+    // MARK: Auto repeat (T49)
+
+    // about 25 m at a normal walk, so a repeat doesn't land on top of the next cue
+    private static let repeatInterval: Duration = .seconds(20)
+
+    /// After each instruction, says the current one again every `repeatInterval`, as many times as the user picked in
+    /// Settings (Auto Repeat). A new instruction restarts the count; pausing, arriving or ending stops it.
+    private func restartRepeats() {
+        repeatTask?.cancel()
+        repeatTask = nil
+        let times = repeats.autoRepeat.repeatCount
+        guard phase == .active, times > 0 else { return }
+        let generation = generation
+        repeatTask = Task { await self.repeatGuidance(times: times, generation: generation) }
+    }
+
+    private func repeatGuidance(times: Int, generation: Int) async {
+        for _ in 0..<times {
+            do { try await clock.sleep(for: Self.repeatInterval) } catch { return }
+            guard self.generation == generation, phase == .active else { return }
+            // nothing to repeat now, but the next interval may have something again
+            guard let text = currentInstruction() else { continue }
+            let event = maneuver(text, .normal, expiresIn: 8, key: nil)
+            // straight to the engine, since submit() would restart this loop
+            recorder?.record(announcement: event.text, at: event.createdAt)
+            await announcements.submit(event)
+        }
+    }
+
+    /// The instruction as it stands now, in the same words as its prepare, so a repeat never reads out an old
+    /// distance. Nothing while the position can't be trusted or the user is off the route, missed a turn or is at it:
+    /// those have their own announcements, and repeating "finding a new route" every 20 s would only add noise.
+    private func currentInstruction() -> String? {
+        guard !isSignalWeak, missedTurnStep == nil, let route, let progress, !progress.isOffRoute else { return nil }
+        let index = progress.nextStepIndex
+        let distance = progress.distanceToNextStep
+        guard distance > RouteProgressTracker.nowDistance else { return nil }
+        // prepareText, not nextStepPrepare(): this mustn't mark the step's prepare as said
+        return prepareText(index, on: route, in: distance)
     }
 
     private func record(_ sample: LocationSample, _ update: RouteProgressTracker.Update, on route: NavigationRoute) {
