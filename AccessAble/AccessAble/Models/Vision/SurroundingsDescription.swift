@@ -175,6 +175,12 @@ struct SurroundingsDescriber: Sendable {
     func describe(imageData: Data, observation: SceneObservation = .empty) async throws -> AskAIResponse {
         let response = try await askAI.answer(SurroundingsPrompt.request, imageData: imageData, observation: observation)
         guard response.answer == AskAIPolicy.cannotTell else { return response }
-        return AskAIResponse(answer: Self.nothingNearby, latencyMilliseconds: response.latencyMilliseconds)
+        // "Can't tell" also comes back when the rules removed every sentence the model said
+        // ("It looks clear to walk."), facts or not. Only an empty view is "nothing nearby";
+        // otherwise say what the camera did see, in the offline wording.
+        let sawNothing = observation.detections.isEmpty && observation.elevationHazards.isEmpty
+            && observation.recognizedText.isEmpty
+        let answer = sawNothing ? Self.nothingNearby : SceneDescriptionBuilder().describe(observation)
+        return AskAIResponse(answer: answer, latencyMilliseconds: response.latencyMilliseconds)
     }
 }
