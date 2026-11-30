@@ -259,6 +259,16 @@ final class LocationNarrator: Sendable {
             history += result.newlySaid.map { ($0, time) }
             return result
         }
-        return result.answer
+        var answer = result.answer
+        // The rules' "can't tell" is about a picture, and comes back when there are no camera
+        // facts, as with only a heading. The template says what is known.
+        if answer == AskAIPolicy.cannotTell { answer = LocationTemplate.describe(context: context) }
+        // Whoever trusts the street name needs to hear when the fix is rough; the sentence
+        // limit mustn't cut it.
+        if let accuracy = context.positionAccuracy, accuracy > LocationPrompt.roughPosition,
+           !answer.contains("may be off") {
+            answer += " Your position may be off by about \(Int(accuracy.rounded())) metres."
+        }
+        return answer
     }
 }

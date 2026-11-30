@@ -213,7 +213,8 @@ struct AskAIPolicy: Sendable {
     /// The model sometimes copies a heading from its fact list ("People: Person 2 metres
     /// ahead."); that reads badly aloud, so it is removed.
     static func withoutHeading(_ sentence: String) -> String {
-        let heading = #"^\s*[-•]?\s*(text( in the picture)?|people|hazards( and obstacles)?|other objects|landmarks|what the scene probably contains|signs( and text)?)\s*:\s*"#
+        // Includes the surroundings (T21) and location (T22) prompts' headings.
+        let heading = #"^\s*[-•]?\s*(text( in the picture)?|people|hazards( and obstacles)?|hazards, steps and obstacles|hazards the camera sees|other objects( nearby)?|landmarks( nearby)?|what the scene probably contains|doors, entrances and what the scene probably contains|where the user is|signs( and text)?|signs the camera read)\s*:\s*"#
         guard let range = sentence.range(of: heading, options: [.regularExpression, .caseInsensitive]) else { return sentence }
         let rest = sentence[range.upperBound...]
         return rest.prefix(1).uppercased() + rest.dropFirst()
