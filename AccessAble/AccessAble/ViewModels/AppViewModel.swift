@@ -1,6 +1,7 @@
 import Foundation
 import Observation
 import Synchronization
+import UIKit
 
 /// App-wide state: the user's GuidanceProfile, onboarding status, performance mode, and the service container.
 /// Injected into the view hierarchy with `.environment(appViewModel)`.
@@ -55,6 +56,9 @@ final class AppViewModel {
     @ObservationIgnored private let foregrounds: AsyncStream<Void>.Continuation
     /// Readable off the main actor by the trip camera's AR-5 hold-up prompt.
     @ObservationIgnored private let phoneAimingHelpFlag = PhoneAimingHelpFlag(true)
+    /// So `preferences.usesSystemScreenReader` keeps matching the OS instead of freezing at
+    /// whatever onboarding last recorded (task T51).
+    @ObservationIgnored private var voiceOverObserver: NSObjectProtocol?
 
     private enum Keys {
         static let profile = "guidanceProfile"
@@ -101,6 +105,11 @@ final class AppViewModel {
             foregrounds: foregroundStream
         )
         tripActivityTask = Task { await tripActivity.run() }
+        observeVoiceOverStatus()
+    }
+
+    isolated deinit {
+        if let voiceOverObserver { NotificationCenter.default.removeObserver(voiceOverObserver) }
     }
 
     /// A trip's Live Activity can only start in the foreground, so one that failed in the background starts now.
@@ -110,6 +119,9 @@ final class AppViewModel {
 
     func completeOnboarding(with profile: GuidanceProfile) {
         self.profile = profile
+        // Live system truth replaces onboarding's one-time self-report the moment onboarding
+        // finishes; observeVoiceOverStatus() keeps it accurate for the rest of the app's life.
+        preferences.usesSystemScreenReader = UIAccessibility.isVoiceOverRunning
         hasCompletedOnboarding = true
     }
 
@@ -117,6 +129,21 @@ final class AppViewModel {
     private static func applyHaptics(_ profile: GuidanceProfile) {
         Haptics.isEnabled = profile.channels.contains(.haptics)
         Haptics.intensity = profile.hapticIntensity
+    }
+
+    /// Keeps `preferences.usesSystemScreenReader` live instead of frozen at onboarding time
+    /// (task T51): VoiceOver can be turned on or off from iOS Settings at any point while
+    /// AccessAble is running, and the app should notice without needing a relaunch.
+    private func observeVoiceOverStatus() {
+        // VoiceOver may have been switched while the app wasn't running.
+        preferences.usesSystemScreenReader = UIAccessibility.isVoiceOverRunning
+        voiceOverObserver = NotificationCenter.default.addObserver(
+            forName: UIAccessibility.voiceOverStatusDidChangeNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.preferences.usesSystemScreenReader = UIAccessibility.isVoiceOverRunning
+            }
+        }
     }
 
     // MARK: - Persistence

@@ -12,6 +12,7 @@ struct LandingView: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var scanModel: PointToScanViewModel?
     @State private var showsCommands = false
+    @State private var showsQuickSettings = false
 
     var body: some View {
         VStack(spacing: 12) {
@@ -30,11 +31,14 @@ struct LandingView: View {
         .sheet(isPresented: $showsCommands) {
             VoiceCommandsSheet()
         }
+        .sheet(isPresented: $showsQuickSettings) {
+            QuickSettingsSheet(app: app)
+        }
         .onAppear {
             ensureScanModel()
             scanModel?.setEnabled(app.preferences.pointToScan)
             scanModel?.setSceneActive(scenePhase == .active)
-            scanModel?.setHomeCovered(showsCommands)
+            scanModel?.setHomeCovered(showsCommands || showsQuickSettings)
             scanModel?.setHomeVisible(true)
         }
         .onDisappear {
@@ -45,7 +49,10 @@ struct LandingView: View {
         }
         // a sheet doesn't fire onDisappear
         .onChange(of: showsCommands) { _, shown in
-            scanModel?.setHomeCovered(shown)
+            scanModel?.setHomeCovered(shown || showsQuickSettings)
+        }
+        .onChange(of: showsQuickSettings) { _, shown in
+            scanModel?.setHomeCovered(shown || showsCommands)
         }
         .onChange(of: app.preferences.pointToScan) { _, enabled in
             scanModel?.setEnabled(enabled)
@@ -78,8 +85,15 @@ struct LandingView: View {
 
     private var topBar: some View {
         HStack {
-            CircleIconButton(systemImage: "gearshape", label: "Settings") {
-                router.push(.settings)
+            HStack(spacing: 8) {
+                CircleIconButton(systemImage: "gearshape", label: "Settings") {
+                    router.push(.settings)
+                }
+                if app.preferences.quickSettingsEnabled {
+                    CircleIconButton(systemImage: "slider.horizontal.3", label: "Quick Settings", hint: "Frequently used preferences") {
+                        showsQuickSettings = true
+                    }
+                }
             }
             Spacer()
             Button {
@@ -228,5 +242,6 @@ struct CampusMap: View {
         LandingView()
     }
     .environment(AppRouter())
+    .environment(AppViewModel.preview)
     .preferredColorScheme(.dark)
 }

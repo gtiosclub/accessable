@@ -103,7 +103,7 @@ struct OnboardingView: View {
                         viewModel.languages)
                 }
                 if viewModel.accountRole == .caller {
-                    app.preferences.usesSystemScreenReader = viewModel.usesVoiceOver
+                    // usesSystemScreenReader follows the live system, not this self-report (T51).
                     app.completeOnboarding(with: viewModel.profile)
                 }
             } catch {
