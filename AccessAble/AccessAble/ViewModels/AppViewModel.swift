@@ -16,6 +16,8 @@ final class AppViewModel {
             services.alertSettings.filter = profile.alertFilter
             services.alertSettings.soundCues = profile.channels.contains(.spatialAudio)
             services.distanceSettings.units = profile.distanceUnits
+            // Camera speech follows the same Distance Units as trips and search (T48).
+            services.runtimeSettings.usesMetricUnits = profile.distanceUnits.system() == .metric
             Self.applyHaptics(profile)
             Task { await services.announcements.updateProfile(profile) }
         }
@@ -25,6 +27,7 @@ final class AppViewModel {
     var preferences: SettingsPreferences {
         didSet {
             save(preferences, forKey: Keys.preferences)
+            services.runtimeSettings.phoneAimingHelp = preferences.phoneAimingHelp
             phoneAimingHelpFlag.set(preferences.phoneAimingHelp)
         }
     }
@@ -82,12 +85,14 @@ final class AppViewModel {
         let (foregroundStream, foregrounds) = AsyncStream<Void>.makeStream()
         self.foregrounds = foregrounds
         self.services.callerSettings.preferences = Self.load(CallerPreferences.self, forKey: Keys.callerPreferences, from: defaults) ?? CallerPreferences()
+        self.services.runtimeSettings.phoneAimingHelp = self.preferences.phoneAimingHelp
 
         let profile = self.profile
         self.services.askAISettings.priorities = profile.aiPriorities
         self.services.alertSettings.filter = profile.alertFilter
         self.services.alertSettings.soundCues = profile.channels.contains(.spatialAudio)
         self.services.distanceSettings.units = profile.distanceUnits
+        self.services.runtimeSettings.usesMetricUnits = profile.distanceUnits.system() == .metric
         Self.applyHaptics(profile)
         let announcements = self.services.announcements
         Task { await announcements.updateProfile(profile) }

@@ -61,6 +61,9 @@ struct AppServices: Sendable {
     var routePreferences = RoutePreferencesStore()
     /// Restarts camera guidance that stops, for the trip and the camera screen alike, so only one of them does.
     let guidanceRecovery = GuidanceRecovery()
+    /// Units and phone-aiming help for camera speech (T48). AppViewModel fills it from the
+    /// profile's Distance Units and the Phone Aiming Help preference.
+    var runtimeSettings = RuntimeSettings()
 
     /// Real services used by the app. Swap each placeholder as the owning subteam ships.
     @MainActor
@@ -72,9 +75,11 @@ struct AppServices: Sendable {
         let askAISettings = AskAISettings()
         let alertSettings = AlertSettings()
         let distanceSettings = DistanceSettings()
+        let runtimeSettings = RuntimeSettings()
         let scene = liveScene(
             performance: performance, announcements: announcements,
-            askAISettings: askAISettings, alertSettings: alertSettings
+            askAISettings: askAISettings, alertSettings: alertSettings,
+            runtimeSettings: runtimeSettings
         )
         let trip = PlaceholderTripProvider()        // TODO(Maps 2.2): TripManager / RouteProgressTracker
         let gps = CoreLocationProvider()
@@ -105,7 +110,8 @@ struct AppServices: Sendable {
             callerSettings: callerSettings,
             askAISettings: askAISettings,
             alertSettings: alertSettings,
-            distanceSettings: distanceSettings
+            distanceSettings: distanceSettings,
+            runtimeSettings: runtimeSettings
         )
         let unavailable = UnavailableCallServices(message: "Calls require the shared Firebase configuration on this phone.")
         services.volunteers = unavailable
@@ -179,15 +185,22 @@ struct AppServices: Sendable {
         performance: PerformanceModeMonitor,
         announcements: any AnnouncementSink,
         askAISettings: AskAISettings,
-        alertSettings: AlertSettings
+        alertSettings: AlertSettings,
+        runtimeSettings: RuntimeSettings
     ) -> any SceneObservationProviding & SceneDescribing {
         guard ARSessionManager.isSupported else { return PlaceholderSceneProvider() }
         return ARSceneAnalyzer(
             sessionManager: ARSessionManager(),
-            perception: ScenePerception(alertSettings: alertSettings),
+            perception: ScenePerception(
+                alertSettings: alertSettings,
+                runtimeSettings: runtimeSettings
+            ),
             performance: performance,
             announcements: announcements,
-            askAI: AskAI(responder: RuledAskAIResponder(settings: askAISettings)), // T23 order, T24 rules
+            askAI: AskAI(responder: RuledAskAIResponder(settings: askAISettings, usesMetricUnits: {
+                runtimeSettings.usesMetricUnits
+            })), // T23 order, T24 rules
+            runtimeSettings: runtimeSettings,
             steering: SteeringTones()
         )
     }

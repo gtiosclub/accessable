@@ -29,7 +29,7 @@ struct SettingsView: View {
                         isOn: $viewModel.preferences.pointToScan,
                         hint: "Hold your phone flat on the home screen and turn to hear what's around you"
                     )
-                    SettingsToggleRow("Use Metric for Distance", isOn: $viewModel.preferences.usesMetricUnits)
+                    // Units are set once, by Distance Units below, for trips and camera speech alike.
                 }
                 .padding(.leading, 8)
 
