@@ -95,6 +95,21 @@ struct PlaceSearchView: View {
                 }
                 .accessibilityLabel(isOrigin ? "From" : "To")
                 .accessibilityValue(isOrigin && search.originQuery.isEmpty ? originName : text.wrappedValue)
+                .agentTextField(
+                    isOrigin ? "From" : "To",
+                    // Focusing the field shows its matches, as when typing by hand.
+                    text: Binding(get: { text.wrappedValue }, set: {
+                        text.wrappedValue = $0
+                        focusedField = field
+                    }),
+                    hint: isOrigin
+                        ? "starting point; empty means My Location, \(search.locationDetail)"
+                        : "destination search; matching places are listed as buttons",
+                    onSubmit: {
+                        search.search()
+                        if isOrigin { focusedField = .destination }
+                    }
+                )
 
                 if !text.wrappedValue.isEmpty {
                     Button {
@@ -194,6 +209,10 @@ struct PlaceSearchView: View {
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("Your location, \(search.locationDetail)")
             .accessibilityAddTraits(search.origin == .myLocation ? [.isButton, .isSelected] : .isButton)
+            .agentButton("Your location", hint: "start from where you are", isSelected: search.origin == .myLocation) {
+                search.chooseOrigin(.myLocation)
+                focusedField = .destination
+            }
 
             sectionTitle(search.originQuery.isEmpty ? "Saved places" : "Matches")
             ForEach(search.originResults) { place in
@@ -247,6 +266,13 @@ struct PlaceSearchView: View {
         .accessibilityLabel("\(item.displayName), \(count) \(count == 1 ? "place" : "places")")
         .accessibilityAddTraits(isSelected ? .isSelected : [])
         .accessibilityHint(isSelected ? "Shows every kind of place" : "Shows only \(item.displayName.lowercased())")
+        .agentButton(
+            "\(item.displayName) filter",
+            hint: "\(count) \(count == 1 ? "place" : "places"); \(isSelected ? "press to show all places" : "press to show only these")",
+            isSelected: isSelected
+        ) {
+            search.category = isSelected ? nil : item
+        }
     }
 
     /// Matching places, then "Showing 3 of 24 places".
@@ -263,7 +289,7 @@ struct PlaceSearchView: View {
                     Text(search.settledQuery.isEmpty ? "No places match." : "No places match “\(search.settledQuery)”.")
                         .font(.body)
                         .foregroundStyle(Theme.textOffWhite)
-                    Button("Clear filters") { search.clearFilters() }
+                    AgentButton("Clear filters") { search.clearFilters() }
                         .buttonStyle(.pill(.outline, size: .compact))
                 }
             } else {
@@ -317,6 +343,9 @@ struct PlaceSearchView: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .agentButton(isExpanded.wrappedValue ? "Fewer locations" : moreLabel) {
+                    isExpanded.wrappedValue.toggle()
+                }
             }
         }
     }
@@ -369,6 +398,12 @@ private struct PlaceRow: View {
         .accessibilityLabel(accessibilityText)
         .accessibilityHint(hint ?? "")
         .accessibilityAddTraits(.isButton)
+        .agentButton(place.name, hint: agentHint, action: action)
+    }
+
+    /// Distance and category, so the agent can tell "the closest cafe" from the rest.
+    private var agentHint: String {
+        ([place.category.displayName] + [distance].compactMap { $0 }).joined(separator: ", ")
     }
 
     /// The name with the letters that matched the search lit in cyan.

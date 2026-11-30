@@ -66,6 +66,7 @@ struct LandingView: View {
             .padding(.top, 11)
             .accessibilityLabel("Developer tools")
             .accessibilityHint("Computer vision, maps, haptics, and command features")
+            .agentButton("Developer tools") { router.push(.developerTools) }
             Spacer()
             CircleIconButton(systemImage: "ear", label: "Voice commands") {
                 Haptics.play(.selection)
@@ -76,7 +77,7 @@ struct LandingView: View {
 
     private var bottomBar: some View {
         HStack(spacing: 16) {
-            Button("Search Destination") { router.push(.search) }
+            AgentButton("Search Destination") { router.push(.search) }
                 .buttonStyle(.pill(.primary))
             MicButton(isMuted: !voice.isListening, hint: "Say a command, like Open settings or Go to North Avenue Dining Hall") {
                 Haptics.play(.selection)

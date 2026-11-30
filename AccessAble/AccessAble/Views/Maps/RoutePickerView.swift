@@ -33,7 +33,7 @@ struct RoutePickerView: View {
                     }
                     StepsDisclosure(steps: route.steps, isExpanded: $showsSteps)
 
-                    Button("Pick Route") {
+                    AgentButton("Pick Route") {
                         Haptics.play(.success)
                         router.push(.trip(TripPlan(place: place, route: route, isRecording: false, origin: origin)))
                     }
@@ -41,16 +41,16 @@ struct RoutePickerView: View {
                     .accessibilityHint("Starts walking this route")
 
                     HStack(spacing: 16) {
-                        Button("Last Route") { pick(index - 1) }
+                        AgentButton("Last Route") { pick(index - 1) }
                             .buttonStyle(.pill(.outline))
                             .disabled(index == 0)
-                        Button("Next Route") { pick(index + 1) }
+                        AgentButton("Next Route") { pick(index + 1) }
                             .buttonStyle(.pill(.primary))
                             .disabled(index == routes.count - 1)
                     }
 
                     // Not in the Figma frame, but with the navigation bar hidden this is the only way back.
-                    Button("Back") { router.pop() }
+                    AgentButton("Back") { router.pop() }
                         .buttonStyle(.plain)
                         .font(.body)
                         .foregroundStyle(Theme.textOffWhite)

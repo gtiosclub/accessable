@@ -65,6 +65,10 @@ struct SettingsView: View {
                                  description: described("Choose which type of information the AI Agent outputs when you click on “Describe My Surroundings” button."))
                 }
 
+                SettingsSection("Voice Assistant") {
+                    voiceAssistantCard
+                }
+
                 SettingsSection("Advanced") {
                     SettingsGroup {
                         SettingsToggleRow("Include Settings Descriptions",
@@ -75,7 +79,8 @@ struct SettingsView: View {
                                               get: { isConfirmingReset },
                                               set: { if $0 { Haptics.play(.warning); isConfirmingReset = true } }
                                           ),
-                                          hint: "Asks before resetting")
+                                          hint: "Asks before resetting",
+                                          agentNeedsConfirmation: true)
                     }
                 }
             }
@@ -117,6 +122,7 @@ struct SettingsView: View {
             .buttonStyle(.plain)
             .accessibilityLabel(onDone == nil ? "Back" : "Done")
             .accessibilityHint(onDone == nil ? "Changes are already saved." : "Saves your settings and starts the tutorial.")
+            .agentButton(onDone == nil ? "Back" : "Done", hint: "closes settings", needsConfirmation: false, action: done)
             Text("Settings")
                 .font(.largeTitle.bold())
                 .foregroundStyle(.white)
@@ -126,6 +132,43 @@ struct SettingsView: View {
         .padding(.horizontal, 24)
         .padding(.vertical, 4)
         .background(Color.black.ignoresSafeArea(edges: .top))
+    }
+
+    // MARK: - Voice assistant
+
+    /// The Claude API key the voice assistant needs. Typed by hand only: never by voice.
+    private var voiceAssistantCard: some View {
+        @Bindable var viewModel = viewModel
+        return VStack(alignment: .leading, spacing: 12) {
+            Text(viewModel.hasSavedAPIKey
+                ? "A Claude API key is saved. What you say to the assistant is sent to Anthropic to be understood."
+                : "Add a Claude API key to control the app by voice. What you say to the assistant is sent to Anthropic to be understood.")
+                .font(.callout)
+                .foregroundStyle(Theme.textOffWhite)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 8) {
+                SecureField("Claude API key", text: $viewModel.apiKeyDraft)
+                    .textContentType(.password)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 12)
+                    .frame(minHeight: AccessibilityMetrics.minimumTapTarget)
+                    .background(.black, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .onSubmit { viewModel.saveAPIKey() }
+                Button("Save") { viewModel.saveAPIKey() }
+                    .buttonStyle(.pill(.primary, size: .compact))
+                    .fixedSize()
+                    .disabled(viewModel.apiKeyDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+            if viewModel.hasSavedAPIKey {
+                Button("Remove Saved Key", role: .destructive) { viewModel.removeAPIKey() }
+                    .buttonStyle(.pill(.destructive, size: .compact))
+            }
+        }
+        .padding(20)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Theme.darkGrey, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
     }
 
     // MARK: - Lists
@@ -239,6 +282,8 @@ private struct SettingsSubsection<Content: View>: View {
             }
             .padding(.horizontal, 8)
             content
+                // The voice agent says "Prompted Announcements, Signs" rather than just "Signs".
+                .environment(\.agentLabelPrefix, title)
         }
         .padding(.vertical, 4)
     }
@@ -279,10 +324,13 @@ private struct SettingsToggleRow: View {
     var description: String?
     var hint: String?
     var large: Bool
+    var agentNeedsConfirmation: Bool?
     @Binding var isOn: Bool
 
-    init(_ title: String, description: String? = nil, isOn: Binding<Bool>, hint: String? = nil, large: Bool = false) {
+    init(_ title: String, description: String? = nil, isOn: Binding<Bool>, hint: String? = nil,
+         agentNeedsConfirmation: Bool? = nil, large: Bool = false) {
         self.title = title
+        self.agentNeedsConfirmation = agentNeedsConfirmation
         self.description = description
         self.hint = hint
         self.large = large
@@ -307,6 +355,7 @@ private struct SettingsToggleRow: View {
         .padding(.vertical, 16)
         .frame(maxWidth: .infinity, minHeight: AccessibilityMetrics.minimumTapTarget, alignment: .leading)
         .accessibilityHint(hint ?? "")
+        .agentToggle(title, isOn: $isOn, needsConfirmation: agentNeedsConfirmation)
     }
 }
 
@@ -338,6 +387,7 @@ private struct SettingsChoiceRow: View {
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .agentButton(title, hint: isSelected ? "checked; press to uncheck" : "unchecked; press to check", isSelected: isSelected, action: action)
     }
 }
 

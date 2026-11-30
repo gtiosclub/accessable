@@ -104,18 +104,23 @@ extension ButtonStyle where Self == PillButtonStyle {
 }
 
 /// Round icon button (settings, voice commands, map / camera, call, message).
-/// Figma "Infomation button": 66 pt circle, 34 pt symbol.
+/// Figma "Infomation button": 66 pt circle, 34 pt symbol. The voice agent can press it by its
+/// label unless `isAgentControl` is false.
 struct CircleIconButton: View {
     let systemImage: String
-    let label: LocalizedStringKey
+    let label: String
     var hint: LocalizedStringKey?
     var fill: Color = Theme.cyan
     var foreground: Color = .black
     var border: Color?
     var diameter: CGFloat = 66
+    /// Ask before the voice agent presses it. Nil inherits `agentActionsNeedConfirmation`.
+    var agentNeedsConfirmation: Bool?
+    var isAgentControl = true
     let action: () -> Void
 
     @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.agentControlsHidden) private var agentControlsHidden
 
     var body: some View {
         Button(action: action) {
@@ -134,6 +139,8 @@ struct CircleIconButton: View {
         .buttonStyle(.plain)
         .accessibilityLabel(label)
         .accessibilityHint(hint ?? "")
+        .agentButton(label, needsConfirmation: agentNeedsConfirmation, action: action)
+        .environment(\.agentControlsHidden, agentControlsHidden || !isAgentControl)
     }
 }
 
@@ -288,6 +295,7 @@ struct ScreenHeader: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Back")
+            .agentButton("Back", action: onBack)
 
             // One line like the design; wrap instead at accessibility text sizes.
             Text(title)

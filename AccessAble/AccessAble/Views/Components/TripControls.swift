@@ -19,7 +19,7 @@ struct TripControlPanel: View {
     var body: some View {
         VStack(spacing: 16) {
             HStack(spacing: 16) {
-                Button("Call Help", action: onCallHelp)
+                AgentButton("Call Help", action: onCallHelp)
                     .buttonStyle(.pill(.primary))
                     .disabled(disabled.contains(.callHelp))
                     .accessibilityHint("Video call a volunteer")
@@ -27,7 +27,7 @@ struct TripControlPanel: View {
                 MicButton(isMuted: isMicMuted, action: onMicrophone)
                     .disabled(disabled.contains(.microphone))
             }
-            Button("Exit Trip", action: onExitTrip)
+            AgentButton("Exit Trip", action: onExitTrip)
                 .buttonStyle(.pill(.destructive))
                 .disabled(disabled.contains(.exitTrip))
                 .accessibilityHint("Pauses the trip and opens settings, continue, exit, and call help")

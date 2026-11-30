@@ -24,7 +24,7 @@ struct PlaceDetailView: View {
                     .accessibilityElement(children: .combine)
                     StepsDisclosure(steps: previewRoute.steps, isExpanded: $showsSteps)
 
-                    Button("Start & Record New Route") {
+                    AgentButton("Start & Record New Route") {
                         Haptics.play(.success)
                         router.push(.trip(TripPlan(place: place, route: nil, isRecording: true, origin: origin)))
                     }
@@ -32,12 +32,12 @@ struct PlaceDetailView: View {
                     .accessibilityHint("Starts walking and saves the route you take")
 
                     if place.recordedRouteCount > 0 {
-                        Button("Start Recorded Route") { chooseRoutes(.recorded) }
+                        AgentButton("Start Recorded Route") { chooseRoutes(.recorded) }
                             .buttonStyle(.pill(.primary))
                     }
-                    Button("Start New Route") { chooseRoutes(.new) }
+                    AgentButton("Start New Route") { chooseRoutes(.new) }
                         .buttonStyle(.pill(.primary))
-                    Button("Back") { router.pop() }
+                    AgentButton("Back") { router.pop() }
                         .buttonStyle(.pill(.outline))
                 }
             }

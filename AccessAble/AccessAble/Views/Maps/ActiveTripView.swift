@@ -41,6 +41,7 @@ struct ActiveTripView: View {
                     }
                 }
                 .accessibilityHidden(session.isRouteBlocked || session.isPaused)
+                .environment(\.agentControlsHidden, session.isRouteBlocked || session.isPaused)
 
                 Spacer()
 
@@ -77,6 +78,7 @@ struct ActiveTripView: View {
                         )
                     }
                     .accessibilityHidden(session.isPaused)
+                    .environment(\.agentControlsHidden, session.isPaused)
                 }
             }
 
@@ -289,15 +291,16 @@ struct TripPausedCard: View {
             Text(message)
                 .font(.title2)
                 .multilineTextAlignment(.center)
-            Button("Continue Walking", action: onContinue)
+            AgentButton("Continue Walking", action: onContinue)
                 .buttonStyle(.pill(.primary))
-            Button("Exit Trip", action: onExit)
+            // Ending a trip by voice asks first: a misheard word mustn't drop the route.
+            AgentButton("Exit Trip", needsConfirmation: true, action: onExit)
                 .buttonStyle(.pill(.destructive))
                 .accessibilityHint(isRecording ? "Ends the trip and saves the recorded route" : "Ends the trip")
             HStack(spacing: 16) {
-                Button("Settings", action: onSettings)
+                AgentButton("Settings", action: onSettings)
                     .buttonStyle(.pill(.outline))
-                Button("Call Help", action: onCallHelp)
+                AgentButton("Call Help", action: onCallHelp)
                     .buttonStyle(.pill(.outline))
             }
         }
@@ -343,15 +346,15 @@ struct RouteBlockedCard: View {
                 Text("Would you like a safer route?")
                     .font(.title2)
                     .multilineTextAlignment(.center)
-                Button("Call Help", action: onCallHelp)
+                AgentButton("Call Help", action: onCallHelp)
                     .buttonStyle(.pill(.outline))
-                Button("Re-Route", action: onReroute)
+                AgentButton("Re-Route", action: onReroute)
                     .buttonStyle(.pill(.destructive))
                     .accessibilityHint("Finds a safer route")
-                Button("Exit Trip", action: onExit)
+                AgentButton("Exit Trip", action: onExit)
                     .buttonStyle(.pill(.destructive))
                     .accessibilityHint("Pauses the trip and asks whether to end it")
-                Button("Continue Walking", action: onContinue)
+                AgentButton("Continue Walking", action: onContinue)
                     .buttonStyle(.pill(.primary))
             }
             .frame(maxWidth: .infinity)
