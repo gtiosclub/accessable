@@ -214,6 +214,22 @@ struct TripSessionViewModelTests {
         #expect(!session.isPaused)
     }
 
+    // Said aloud, not only shown: what happened and what to do next.
+    @Test(.timeLimit(.minutes(1)))
+    func aBlockedRouteIsSpokenWithWhatToDo() async {
+        let engine = SpokenBlockedRoute()
+        var services = AppServices.preview
+        services.announcements = engine
+        let session = TripSessionViewModel(plan: plan, services: services)
+        session.simulateBlockedRoute()
+
+        var said = engine.events.makeAsyncIterator()
+        let event = await said.next()
+        #expect(event?.text == "Route blocked. There's no way around it, so you'll need a new route. Tap Re-Route.")
+        #expect(event?.category == .hazard)
+        #expect(event?.haptic == .routeBlocked)
+    }
+
     @Test
     func rerouteClearsTheBlockWithoutScriptedDirections() {
         let session = TripSessionViewModel(plan: plan, announcements: [])
@@ -537,4 +553,20 @@ private final class SlowLookupSearch: DestinationSearching {
         gate = nil
         if !isHandled { await withCheckedContinuation { handled = $0 } }
     }
+}
+
+/// Hands each submitted event to the test.
+private actor SpokenBlockedRoute: AnnouncementEngineProtocol {
+    nonisolated let events: AsyncStream<AnnouncementEvent>
+    private nonisolated let continuation: AsyncStream<AnnouncementEvent>.Continuation
+
+    init() { (events, continuation) = AsyncStream.makeStream() }
+
+    func submit(_ event: AnnouncementEvent) async { continuation.yield(event) }
+    nonisolated func deliveredEvents() -> AsyncStream<AnnouncementEvent> { AsyncStream { $0.finish() } }
+    func repeatLast() async {}
+    func pause() async {}
+    func resume() async {}
+    func updateProfile(_ profile: GuidanceProfile) async {}
+    func setInCall(_ inCall: Bool) async {}
 }

@@ -919,8 +919,12 @@ final class TripSessionViewModel {
         Task { await sayRouteBlocked() }
     }
 
+    /// Says what happened and what to do: the camera found no way past, so the way on is a new
+    /// route. The card's Re-Route button is the next step, and there is no voice command for it.
+    static let routeBlockedMessage = "Route blocked. There's no way around it, so you'll need a new route. Tap Re-Route."
+
     private func sayRouteBlocked() async {
-        await say("Route blocked ahead. Something is in the way with no way round.", category: .hazard, haptic: .routeBlocked)
+        await say(Self.routeBlockedMessage, category: .hazard, haptic: .routeBlocked)
     }
 
     /// Asks `TripManager` for a new route from where the user is now ("find another way" on
