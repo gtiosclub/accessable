@@ -82,12 +82,17 @@ actor AnnouncementEngine: AnnouncementEngineProtocol {
         if event.priority == .critical {
             queue.removeAll { $0.priority <= .normal }
         }
-        // A hazard also goes ahead of anything else as urgent (a turn, a system message):
-        // obstacle warnings are short-lived and said once, so waiting behind a sentence can
-        // mean never being said at all.
-        let index = queue.firstIndex {
-            $0.priority < event.priority
-                || (event.category == .hazard && $0.category != .hazard && $0.priority == event.priority)
+        // Urgency first. A hazard goes ahead of anything else as urgent (a turn, a system
+        // message): obstacle warnings are short-lived and said once, so waiting behind a
+        // sentence can mean never being said at all. Only then, among events of the same
+        // urgency and kind, a topic the user asked to hear first goes ahead (T50).
+        let isHazard = event.category == .hazard
+        let preferred = profile.prefersFirst(event)
+        let index = queue.firstIndex { queued in
+            if queued.priority != event.priority { return queued.priority < event.priority }
+            let queuedIsHazard = queued.category == .hazard
+            if isHazard != queuedIsHazard { return isHazard }
+            return preferred && !profile.prefersFirst(queued)
         } ?? queue.endIndex
         queue.insert(event, at: index)
  

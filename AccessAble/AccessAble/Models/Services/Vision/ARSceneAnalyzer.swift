@@ -23,6 +23,8 @@ final class ARSceneAnalyzer: SceneObservationProviding, SceneDescribing, AskedIm
     let recorder = FieldTestRecorder()
 
     private let performance: any PerformanceModeProviding
+    /// What the user wants an answer to include (T50).
+    private let descriptionSettings: DescriptionSettings
     private let askAI: AskAI
     private let runtimeSettings: RuntimeSettings
     /// Plays the steering beep; nil where there is no audio (tests).
@@ -76,6 +78,7 @@ final class ARSceneAnalyzer: SceneObservationProviding, SceneDescribing, AskedIm
         askAI: AskAI = AskAI(),
         runtimeSettings: RuntimeSettings = RuntimeSettings(),
         steering: SteeringTones? = nil,
+        descriptionSettings: DescriptionSettings = DescriptionSettings(),
         setMeshReconstruction: (@MainActor @Sendable (Bool) -> Bool)? = nil,
         startSession: (@MainActor @Sendable () throws -> Void)? = nil,
         addImageHandler: (@Sendable (@escaping @Sendable (CVPixelBuffer) -> Void) -> ARSessionManager.Subscription)? = nil,
@@ -93,6 +96,7 @@ final class ARSceneAnalyzer: SceneObservationProviding, SceneDescribing, AskedIm
         self.askAI = askAI
         self.runtimeSettings = runtimeSettings
         self.steering = steering
+        self.descriptionSettings = descriptionSettings
 
         let (pending, announcementQueue) = AsyncStream.makeStream(
             of: AnnouncementEvent.self, bufferingPolicy: .bufferingNewest(16)
@@ -265,13 +269,10 @@ final class ARSceneAnalyzer: SceneObservationProviding, SceneDescribing, AskedIm
     /// running; otherwise the camera is woken for one analyzed frame, so the answer works
     /// from Home and never describes a room the user has left.
     func describeCurrentScene() async -> String {
-        SceneDescriptionBuilder().describe(
+        SceneDescriptionBuilder(profile: descriptionSettings.profile).describe(
             await currentObservation(),
             usesMetricUnits: runtimeSettings.usesMetricUnits
         )
-    }
-    func describeCurrentScene(usesMetricUnits: Bool = true) async -> String {
-        SceneDescriptionBuilder().describe(await currentObservation(), usesMetricUnits: usesMetricUnits)
     }
 
     private func currentObservation() async -> SceneObservation {

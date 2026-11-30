@@ -21,10 +21,6 @@ struct SettingsPreferencesDecodeTests {
         #expect(decoded.pointToScan == false)
         #expect(decoded.phoneAimingHelp == false)
         #expect(decoded.usesMetricUnits == true)
-        #expect(decoded.autoRepeat == .once)
-        #expect(decoded.prioritizedTopics == [.directions])
-        #expect(decoded.unpromptedTopics == [.structureBasics])
-        #expect(decoded.promptedTopics == [.signsAndText])
         #expect(decoded.usesSystemScreenReader == false)
         #expect(decoded.quickSettingsEnabled == false)
     }
@@ -35,8 +31,28 @@ struct SettingsPreferencesDecodeTests {
         let decoded = try JSONDecoder().decode(SettingsPreferences.self, from: json)
         var expected = SettingsPreferences.default
         expected.phoneAimingHelp = false
-        expected.autoRepeat = .twice
         #expect(decoded == expected)
+    }
+
+    // T50 moved the topic lists and Auto Repeat to the profile; what a user chose before
+    // that is carried over the first time the app loads.
+    @Test @MainActor
+    func choicesSavedBeforeT50MoveToTheProfile() throws {
+        let suite = "SettingsPreferencesDecodeTests-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var oldProfile = try JSONSerialization.jsonObject(with: JSONEncoder().encode(GuidanceProfile.lowVision)) as! [String: Any]
+        for key in ["prioritizedTopics", "unpromptedTopics", "promptedTopics", "autoRepeat"] { oldProfile[key] = nil }
+        defaults.set(try JSONSerialization.data(withJSONObject: oldProfile), forKey: "guidanceProfile")
+        defaults.set(Data(#"{ "autoRepeat": "twice", "unpromptedTopics": ["directions"], "promptedTopics": ["signsAndText"] }"#.utf8),
+                     forKey: "settingsPreferences")
+
+        let app = AppViewModel(defaults: defaults, services: .preview)
+        #expect(app.profile.visionLevel == .lowVision)
+        #expect(app.profile.autoRepeat == .twice)
+        #expect(app.profile.unpromptedTopics == [.directions])
+        #expect(app.profile.promptedTopics == [.signsAndText])
+        #expect(app.profile.prioritizedTopics == GuidanceProfile.default.prioritizedTopics)
     }
 
     @Test

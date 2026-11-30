@@ -28,7 +28,7 @@ struct QuickSettingsSheet: View {
                 channelRow("Haptics", systemImage: "iphone.radiowaves.left.and.right", channel: .haptics)
                 channelRow("Speech Sounds", systemImage: "speaker.wave.2.fill", channel: .speech)
                 channelRow("Spatial Audio", systemImage: "airpods", channel: .spatialAudio)
-                segmentedRow("Auto Repeat Announcements", selection: $viewModel.preferences.autoRepeat) {
+                segmentedRow("Auto Repeat Announcements", selection: $viewModel.autoRepeat) {
                     ForEach(AutoRepeat.allCases, id: \.self) { Text($0.displayName).tag($0) }
                 }
                 segmentedRow("Performance", selection: $viewModel.performanceSetting) {

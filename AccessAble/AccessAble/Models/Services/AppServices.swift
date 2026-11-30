@@ -64,6 +64,9 @@ struct AppServices: Sendable {
     /// Units and phone-aiming help for camera speech (T48). AppViewModel fills it from the
     /// profile's Distance Units and the Phone Aiming Help preference.
     var runtimeSettings = RuntimeSettings()
+    /// What an answer the user asked for includes (T50). AppViewModel keeps it in step with
+    /// the profile.
+    var descriptionSettings = DescriptionSettings()
 
     /// Real services used by the app. Swap each placeholder as the owning subteam ships.
     @MainActor
@@ -76,10 +79,12 @@ struct AppServices: Sendable {
         let alertSettings = AlertSettings()
         let distanceSettings = DistanceSettings()
         let runtimeSettings = RuntimeSettings()
+        let descriptionSettings = DescriptionSettings()
         let scene = liveScene(
             performance: performance, announcements: announcements,
             askAISettings: askAISettings, alertSettings: alertSettings,
-            runtimeSettings: runtimeSettings
+            runtimeSettings: runtimeSettings,
+            descriptionSettings: descriptionSettings
         )
         let trip = PlaceholderTripProvider()        // TODO(Maps 2.2): TripManager / RouteProgressTracker
         let gps = CoreLocationProvider()
@@ -186,7 +191,8 @@ struct AppServices: Sendable {
         announcements: any AnnouncementSink,
         askAISettings: AskAISettings,
         alertSettings: AlertSettings,
-        runtimeSettings: RuntimeSettings
+        runtimeSettings: RuntimeSettings,
+        descriptionSettings: DescriptionSettings
     ) -> any SceneObservationProviding & SceneDescribing {
         guard ARSessionManager.isSupported else { return PlaceholderSceneProvider() }
         return ARSceneAnalyzer(
@@ -201,7 +207,8 @@ struct AppServices: Sendable {
                 runtimeSettings.usesMetricUnits
             })), // T23 order, T24 rules
             runtimeSettings: runtimeSettings,
-            steering: SteeringTones()
+            steering: SteeringTones(),
+            descriptionSettings: descriptionSettings
         )
     }
 

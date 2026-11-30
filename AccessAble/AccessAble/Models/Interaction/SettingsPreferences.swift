@@ -1,58 +1,14 @@
 import Foundation
 import Synchronization
 
-/// How many times an unprompted announcement repeats before it waits for the user to ask again.
-enum AutoRepeat: String, Codable, CaseIterable, Sendable {
-    case onlyWhenAsked
-    case once
-    case twice
-    case threeTimes
-
-    var displayName: String {
-        switch self {
-        case .onlyWhenAsked: "Only when I ask"
-        case .once: "Once"
-        case .twice: "Twice"
-        case .threeTimes: "Three times"
-        }
-    }
-}
-
-/// A kind of information the user can prioritize, hear unprompted, or get only when they ask.
-enum InfoTopic: String, Codable, CaseIterable, Sendable {
-    case directions
-    case trafficAndCrowds
-    case openingsAndObstacles
-    case signsAndText
-    case partiallyVisibleObjects
-    case structureBasics
-    case detailedDescription
-
-    var displayName: String {
-        switch self {
-        case .directions: "Directions"
-        case .trafficAndCrowds: "Traffic flow and crowd density"
-        case .openingsAndObstacles: "Opening areas and obstacles"
-        case .signsAndText: "Locations and styles of recognized signs/texts in view"
-        case .partiallyVisibleObjects: "Objects that are partly in view and which way to move to capture them."
-        case .structureBasics: "Basic information (size, distance, color) of structures and buildings."
-        case .detailedDescription: "Detailed description of view (includes aesthetic appearances)"
-        }
-    }
-}
-
 /// Settings-page preferences that are not part of `GuidanceProfile`.
-/// Saved by `AppViewModel`; the announcement pipeline does not read them yet.
+///
+/// What the announcement pipeline reads lives in `GuidanceProfile`, which the engine is
+/// already given through `updateProfile`: the topic lists and the repeat limit moved there
+/// for T50. What is left here is read by the UI.
 struct SettingsPreferences: Codable, Hashable, Sendable {
     var phoneAimingHelp: Bool
     var usesMetricUnits: Bool
-    var autoRepeat: AutoRepeat
-    /// Information that goes first when several things could be announced.
-    var prioritizedTopics: Set<InfoTopic>
-    /// Information announced without the user asking.
-    var unpromptedTopics: Set<InfoTopic>
-    /// Information given when the user asks.
-    var promptedTopics: Set<InfoTopic>
     var usesSystemScreenReader: Bool
     var quickSettingsEnabled: Bool
     /// Names nearby places while the user holds the phone flat on the home screen and turns.
@@ -63,10 +19,6 @@ struct SettingsPreferences: Codable, Hashable, Sendable {
         SettingsPreferences(
             phoneAimingHelp: true,
             usesMetricUnits: Locale.current.measurementSystem == .metric,
-            autoRepeat: .onlyWhenAsked,
-            prioritizedTopics: [.detailedDescription, .trafficAndCrowds],
-            unpromptedTopics: [.directions, .trafficAndCrowds, .openingsAndObstacles],
-            promptedTopics: [.trafficAndCrowds, .signsAndText, .partiallyVisibleObjects, .structureBasics],
             usesSystemScreenReader: true,
             quickSettingsEnabled: true,
             pointToScan: false
@@ -77,8 +29,7 @@ struct SettingsPreferences: Codable, Hashable, Sendable {
 // Settings saved before a field existed still load, with that field's default.
 extension SettingsPreferences {
     private enum CodingKeys: String, CodingKey {
-        case phoneAimingHelp, usesMetricUnits, autoRepeat, prioritizedTopics, unpromptedTopics, promptedTopics,
-             usesSystemScreenReader, quickSettingsEnabled, pointToScan
+        case phoneAimingHelp, usesMetricUnits, usesSystemScreenReader, quickSettingsEnabled, pointToScan
     }
 
     init(from decoder: any Decoder) throws {
@@ -87,17 +38,29 @@ extension SettingsPreferences {
             phoneAimingHelp: try container.decodeIfPresent(Bool.self, forKey: .phoneAimingHelp) ?? true,
             usesMetricUnits: try container.decodeIfPresent(Bool.self, forKey: .usesMetricUnits)
                 ?? (Locale.current.measurementSystem == .metric),
-            autoRepeat: try container.decodeIfPresent(AutoRepeat.self, forKey: .autoRepeat) ?? .onlyWhenAsked,
-            prioritizedTopics: try container.decodeIfPresent(Set<InfoTopic>.self, forKey: .prioritizedTopics)
-                ?? [.detailedDescription, .trafficAndCrowds],
-            unpromptedTopics: try container.decodeIfPresent(Set<InfoTopic>.self, forKey: .unpromptedTopics)
-                ?? [.directions, .trafficAndCrowds, .openingsAndObstacles],
-            promptedTopics: try container.decodeIfPresent(Set<InfoTopic>.self, forKey: .promptedTopics)
-                ?? [.trafficAndCrowds, .signsAndText, .partiallyVisibleObjects, .structureBasics],
             usesSystemScreenReader: try container.decodeIfPresent(Bool.self, forKey: .usesSystemScreenReader) ?? true,
             quickSettingsEnabled: try container.decodeIfPresent(Bool.self, forKey: .quickSettingsEnabled) ?? true,
             pointToScan: try container.decodeIfPresent(Bool.self, forKey: .pointToScan) ?? false
         )
+    }
+}
+
+/// The topic lists and repeat setting as they were saved in `SettingsPreferences` before T50
+/// moved them to `GuidanceProfile`. Read once, to carry a user's choices over to the profile.
+struct LegacyAnnouncementPreferences: Decodable {
+    var autoRepeat: AutoRepeat?
+    var prioritizedTopics: Set<InfoTopic>?
+    var unpromptedTopics: Set<InfoTopic>?
+    var promptedTopics: Set<InfoTopic>?
+
+    /// The choices carried over into `profile`, where it doesn't have its own yet.
+    func applied(to profile: GuidanceProfile) -> GuidanceProfile {
+        var profile = profile
+        if let autoRepeat { profile.autoRepeat = autoRepeat }
+        if let prioritizedTopics { profile.prioritizedTopics = prioritizedTopics }
+        if let unpromptedTopics { profile.unpromptedTopics = unpromptedTopics }
+        if let promptedTopics { profile.promptedTopics = promptedTopics }
+        return profile
     }
 }
 

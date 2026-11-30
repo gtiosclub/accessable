@@ -514,6 +514,8 @@ final class ScenePerception: Sendable {
                     priority: .normal,
                     text: cameraFeedback.spokenText,
                     source: .system,
+                    // Untagged: aiming help has its own switch (Phone Aiming Help), and none of
+                    // the T50 topics is about holding the phone.
                     expiresAt: Date().addingTimeInterval(5),
                     dedupKey: "camera-quality-\(cameraFeedback.rawValue)"
                 )

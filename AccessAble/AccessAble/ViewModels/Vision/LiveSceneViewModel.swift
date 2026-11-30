@@ -108,6 +108,8 @@ final class LiveSceneViewModel {
 
     @ObservationIgnored private let announcements: any AnnouncementEngineProtocol
     @ObservationIgnored private let runtimeSettings: RuntimeSettings
+    /// What the user wants an answer to include (T50).
+    @ObservationIgnored private let descriptionSettings: DescriptionSettings
     /// Holds the screen awake and speaks up when guidance stops or returns (T27).
     @ObservationIgnored private let guidance: GuidanceStatusMonitor
     @ObservationIgnored private var deliveryTask: Task<Void, Never>?
@@ -162,6 +164,7 @@ final class LiveSceneViewModel {
         analyzer = services.scene as? ARSceneAnalyzer
         announcements = services.announcements
         runtimeSettings = services.runtimeSettings
+        descriptionSettings = services.descriptionSettings
         guidance = GuidanceStatusMonitor(recovery: services.guidanceRecovery, announcements: services.announcements)
     }
 
@@ -719,7 +722,7 @@ final class LiveSceneViewModel {
 
     /// What VoiceOver reads for the readout; the overlay boxes themselves are purely visual.
     var spokenSummary: String {
-        SceneDescriptionBuilder().describe(observation, usesMetricUnits: runtimeSettings.usesMetricUnits)
+        SceneDescriptionBuilder(profile: descriptionSettings.profile).describe(observation, usesMetricUnits: runtimeSettings.usesMetricUnits)
     }
 
     /// "Drop-off at 2.0 m, -0.18 m". A heightChange of 0 means the magnitude was never

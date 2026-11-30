@@ -19,6 +19,7 @@ final class AppViewModel {
             // Camera speech follows the same Distance Units as trips and search (T48).
             services.runtimeSettings.usesMetricUnits = profile.distanceUnits.system() == .metric
             Self.applyHaptics(profile)
+            services.descriptionSettings.profile = profile
             Task { await services.announcements.updateProfile(profile) }
         }
     }
@@ -79,7 +80,7 @@ final class AppViewModel {
         self.services = services ?? .live(performance: performance)
         self.savedPlacesStore = SavedPlacesStore(defaults: defaults, storageKey: Keys.savedPlaces)
         self.recentPlacesStore = RecentPlacesStore(defaults: defaults, storageKey: Keys.recentPlaces)
-        self.profile = Self.load(GuidanceProfile.self, forKey: Keys.profile, from: defaults) ?? .default
+        self.profile = Self.loadProfile(from: defaults)
         self.preferences = Self.load(SettingsPreferences.self, forKey: Keys.preferences, from: defaults) ?? .default
         self.hasCompletedOnboarding = defaults.bool(forKey: Keys.onboarded)
         let (foregroundStream, foregrounds) = AsyncStream<Void>.makeStream()
@@ -94,6 +95,7 @@ final class AppViewModel {
         self.services.distanceSettings.units = profile.distanceUnits
         self.services.runtimeSettings.usesMetricUnits = profile.distanceUnits.system() == .metric
         Self.applyHaptics(profile)
+        self.services.descriptionSettings.profile = profile
         let announcements = self.services.announcements
         Task { await announcements.updateProfile(profile) }
 
@@ -157,6 +159,19 @@ final class AppViewModel {
         if let data = try? JSONEncoder().encode(value) {
             defaults.set(data, forKey: key)
         }
+    }
+
+    /// T50 moved the topic lists and Auto Repeat from the preferences to the profile. A profile
+    /// saved before that takes the user's choices from the saved preferences, once; saving it
+    /// afterwards records them in the profile.
+    private static func loadProfile(from defaults: UserDefaults) -> GuidanceProfile {
+        guard let profile = load(GuidanceProfile.self, forKey: Keys.profile, from: defaults) else { return .default }
+        guard let data = defaults.data(forKey: Keys.profile),
+              let saved = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              saved["prioritizedTopics"] == nil,
+              let legacy = load(LegacyAnnouncementPreferences.self, forKey: Keys.preferences, from: defaults)
+        else { return profile }
+        return legacy.applied(to: profile)
     }
 
     private static func load<T: Decodable>(_ type: T.Type, forKey key: String, from defaults: UserDefaults) -> T? {
