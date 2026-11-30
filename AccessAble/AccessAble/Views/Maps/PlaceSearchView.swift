@@ -124,6 +124,10 @@ struct PlaceSearchView: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(isOrigin ? "Clear starting point" : "Clear search")
+                    .agentButton(isOrigin ? "Clear starting point" : "Clear search") {
+                        text.wrappedValue = ""
+                        search.search()
+                    }
                 }
                 Button {
                     Task { await search.toggleDictation(into: field) }

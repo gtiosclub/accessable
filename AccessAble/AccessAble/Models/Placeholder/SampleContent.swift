@@ -289,7 +289,7 @@ enum SampleContent {
                 SampleRoute(id: "\(place.id)-fastest", title: "Fastest Route", minutes: 16, isRecorded: false,
                             steps: walkSteps, tags: ["Fastest", "More Stairs"]),
                 SampleRoute(id: "\(place.id)-accessible", title: "Step-Free Route", minutes: 20, isRecorded: false,
-                            steps: walkSteps, tags: ["Longer", "Flat Road"]),
+                            steps: walkSteps, tags: ["Longer", "Flat Road", "Recommended"]),
                 SampleRoute(id: "\(place.id)-longer", title: "Longer Route", minutes: 24, isRecorded: false,
                             steps: walkSteps, tags: ["Longest", "Fewer Crossings"]),
             ]
