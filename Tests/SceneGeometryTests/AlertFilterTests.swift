@@ -143,6 +143,31 @@ struct QuieterAnnouncementTests {
         #expect(spoken.allSatisfy { $0.haptic != nil })
     }
 
+    @Test("a second chair that comes with a way round is still said")
+    func repeatWithAdviceIsSpoken() {
+        var announcer = ObstacleAnnouncer()
+        let left = PathAssessment(clearDirection: .left, sidestep: -0.5)
+        var spoken: [AnnouncementEvent] = []
+        for step in 0 ..< 3 { spoken += announcer.announcements(for: [chair(at: 2)], hazards: [], path: left, at: Double(step) * 0.1) }
+        for step in 3 ..< 60 { spoken += announcer.announcements(for: [], hazards: [], at: Double(step) * 0.1) }
+        for step in 60 ..< 63 { spoken += announcer.announcements(for: [chair(at: 2)], hazards: [], path: left, at: Double(step) * 0.1) }
+        // (between them, "Straight ahead now" once the first is passed)
+        let warnings = spoken.filter { $0.dedupKey?.hasPrefix("path-chair") == true }
+        #expect(warnings.map(\.hapticOnly) == [false, false])
+        #expect(warnings.last?.text == "Chair ahead. One step left.")
+    }
+
+    @Test("past the quiet window the same kind of thing is said again")
+    func repeatAfterTheWindowIsSpoken() {
+        var announcer = ObstacleAnnouncer()
+        var spoken: [AnnouncementEvent] = []
+        // One chair, then the path clears for 9 s, past the 8 s window, then another.
+        for step in 0 ..< 3 { spoken += announcer.announcements(for: [chair(at: 2)], hazards: [], at: Double(step) * 0.1) }
+        for step in 3 ..< 90 { spoken += announcer.announcements(for: [], hazards: [], at: Double(step) * 0.1) }
+        for step in 90 ..< 93 { spoken += announcer.announcements(for: [chair(at: 2)], hazards: [], at: Double(step) * 0.1) }
+        #expect(spoken.map(\.hapticOnly) == [false, false])
+    }
+
     @Test("a Stop is never haptic-only")
     func stopIsSpoken() {
         var announcer = ObstacleAnnouncer()
@@ -220,6 +245,21 @@ struct SpeechBudgetTests {
         #expect(budget.admit([event(.critical)], at: 2.1).count == 1)
         #expect(budget.admit([event(.critical)], at: 2.2).count == 1)
         #expect(budget.admit([event(.normal)], at: 5.3).count == 1)
+    }
+
+    // A hazard is said once per band, so other camera speech mustn't swallow it.
+    @Test("a hazard gets through the gap after something that wasn't one, and wins a tie")
+    func hazardsAreNotSwallowed() {
+        var budget = SpeechBudget()
+        let sign = AnnouncementEvent(category: .landmark, priority: .high, text: "sign", source: .textRecognition)
+        #expect(budget.admit([sign], at: 0).map(\.text) == ["sign"])
+        // within the gap, but the last thing said wasn't a hazard
+        #expect(budget.admit([event(.high, "wall")], at: 1).map(\.text) == ["wall"])
+        // between hazards the gap still holds
+        #expect(budget.admit([event(.high, "chair")], at: 2).isEmpty)
+
+        var tie = SpeechBudget()
+        #expect(tie.admit([sign, event(.high, "wall")], at: 0).map(\.text) == ["wall"])
     }
 
     @Test("haptic-only events pass without using up the gap")
@@ -399,7 +439,9 @@ struct SteeringTests {
         #expect(SteeringCue(warning: nil) == nil)
     }
 
-    @Test("a warning with a way round buzzes the turn pattern for that side")
+    // The haptics spec plays one warning for any obstacle (Obstruction Ahead → Warning), so
+    // the way round is in the speech and the steering cue, not the buzz.
+    @Test("a warning with a way round says it, and keeps the offset for the steering cue")
     func directionalHaptic() throws {
         var announcer = ObstacleAnnouncer()
         let left = PathAssessment(clearDirection: .left, sidestep: -0.5)
@@ -412,7 +454,8 @@ struct SteeringTests {
         )
         _ = announcer.announcements(for: [chair], hazards: [], path: left, at: 0)
         let event = try #require(announcer.announcements(for: [chair], hazards: [], path: left, at: 0.1).first)
-        #expect(event.haptic == .turnLeft)
+        #expect(event.haptic == .obstacleNearer)
+        #expect(event.text == "Chair ahead. One step left.")
         #expect(announcer.currentWarning?.offset == -0.5)
     }
 }

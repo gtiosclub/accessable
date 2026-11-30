@@ -10,10 +10,29 @@ private actor RecordingHaptics: HapticRendering {
     func stop() async { stops += 1 }
 }
 
+/// Holds the engine on its first haptic until opened, so that later events queue behind it.
+private actor GatedHaptics: HapticRendering {
+    private var isOpen = false
+    private var waiting: [CheckedContinuation<Void, Never>] = []
+
+    func play(_ id: HapticID, intensity: Float) async {
+        guard !isOpen else { return }
+        await withCheckedContinuation { waiting.append($0) }
+    }
+
+    func stop() async {}
+
+    func open() {
+        isOpen = true
+        for continuation in waiting { continuation.resume() }
+        waiting = []
+    }
+}
+
 /// Haptics only, so the tests stay silent and don't wait on speech.
 @MainActor
 struct AnnouncementEngineTests {
-    private func makeEngine(_ haptics: RecordingHaptics) async -> AnnouncementEngine {
+    private func makeEngine(_ haptics: some HapticRendering) async -> AnnouncementEngine {
         let engine = AnnouncementEngine(speech: SpeechOutput(), haptics: haptics)
         var profile = GuidanceProfile.blind
         profile.channels = [.haptics]
@@ -127,6 +146,28 @@ struct AnnouncementEngineTests {
         let hazard = warning(nil, key: "Step down")
         let second = await firstDelivered(of: [ordinary("Cafe on your right"), hazard], by: engine)
         #expect(second?.id == hazard.id)
+    }
+
+    // An obstacle warning is said once and goes stale fast; behind a turn it could expire unsaid.
+    @Test(.timeLimit(.minutes(1)))
+    func aHazardGoesAheadOfATurnQueuedAtTheSamePriority() async {
+        let haptics = GatedHaptics()
+        let engine = await makeEngine(haptics)
+        var delivered = engine.deliveredEvents().makeAsyncIterator()
+        // Something is being rendered, so what comes next has to queue.
+        await engine.submit(warning(.obstacleNear, key: "busy"))
+        _ = await delivered.next()
+
+        let turn = maneuver("Turn left onto Ferst Drive")
+        let wall = AnnouncementEvent(
+            category: .hazard, priority: .high, text: "Wall ahead.", source: .obstacleDetection, dedupKey: "path-wall-0"
+        )
+        await engine.submit(turn)
+        await engine.submit(wall)
+        await haptics.open()
+
+        #expect(await delivered.next()?.id == wall.id)
+        #expect(await delivered.next()?.id == turn.id)
     }
 
     @Test

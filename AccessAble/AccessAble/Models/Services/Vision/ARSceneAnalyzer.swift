@@ -130,20 +130,9 @@ final class ARSceneAnalyzer: SceneObservationProviding, SceneDescribing, AskedIm
                 announcementQueue.yield(event)
             }
         }
-
-        // ARKit can't run in the background, so a locked phone means no obstacle warnings.
-        // Someone relying on them has to be told, even though a trip's turns carry on.
-        sessionManager.setInterruptionHandler { [announcementQueue] isInterrupted in
-            announcementQueue.yield(AnnouncementEvent(
-                category: .system,
-                priority: .high,
-                text: isInterrupted
-                    ? "Camera paused. Obstacle warnings are off."
-                    : "Camera back on. Obstacle warnings are on.",
-                source: .system,
-                expiresAt: .now.addingTimeInterval(10)
-            ))
-        }
+        // "Camera off." / "Camera on." come from `GuidanceStatus.announcement(after:)`, said by
+        // `GuidanceRecovery` for the trip and the camera screen, so the camera is called on
+        // only once tracking actually works again.
     }
 
     // MARK: - SceneObservationProviding

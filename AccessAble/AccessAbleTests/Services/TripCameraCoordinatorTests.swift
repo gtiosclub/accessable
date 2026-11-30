@@ -387,13 +387,13 @@ struct TripGuidanceRecoveryTests {
 
         guidance.send(.stopped(reason: "Tracking could not be recovered."))
         guidance.send(.running)
-        await sink.waitFor("guidance-restored")
+        await sink.waitFor("camera-on")
         trip.go(.arrived)
         trip.finish()
         await running.value
 
         #expect(guidance.restartCount == 1)
-        #expect(sink.keys == ["guidance-stopped", "guidance-restored"])
+        #expect(sink.keys == ["camera-off", "camera-on"])
         #expect(guidance.calls == ["start", "stop"])
     }
 
@@ -409,14 +409,14 @@ struct TripGuidanceRecoveryTests {
 
         guidance.send(.stopped(reason: "Tracking could not be recovered."))
         guidance.send(.running)
-        await sink.waitFor("guidance-restored")
+        await sink.waitFor("camera-on")
         screen.stop()
         trip.go(.arrived)
         trip.finish()
         await running.value
 
         #expect(guidance.restartCount == 1)
-        #expect(sink.keys == ["guidance-stopped", "guidance-restored"])
+        #expect(sink.keys == ["camera-off", "camera-on"])
     }
 
     // leaving the camera screen mid-trip, for the map, keeps the trip's recovery

@@ -82,7 +82,13 @@ actor AnnouncementEngine: AnnouncementEngineProtocol {
         if event.priority == .critical {
             queue.removeAll { $0.priority <= .normal }
         }
-        let index = queue.firstIndex { $0.priority < event.priority } ?? queue.endIndex
+        // A hazard also goes ahead of anything else as urgent (a turn, a system message):
+        // obstacle warnings are short-lived and said once, so waiting behind a sentence can
+        // mean never being said at all.
+        let index = queue.firstIndex {
+            $0.priority < event.priority
+                || (event.category == .hazard && $0.category != .hazard && $0.priority == event.priority)
+        } ?? queue.endIndex
         queue.insert(event, at: index)
  
         if event.priority == .critical, let current, current.priority < .critical {

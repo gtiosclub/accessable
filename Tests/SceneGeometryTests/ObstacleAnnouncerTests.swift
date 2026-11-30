@@ -237,12 +237,13 @@ struct ObstacleAnnouncerTests {
         #expect(events.map(\.count) == [0, 1, 0, 0, 0, 0, 0, 0])
     }
 
-    @Test("advice is left off a three-band information notice")
-    func noAdviceFarOut() {
+    // The first warning is the one that leaves time to step aside, so it says which way.
+    @Test("a three-band information notice says which way round")
+    func adviceFarOut() {
         var announcer = three()
         let left = PathAssessment(clearDirection: .left, sidestep: -0.7)
         let events = run([chair(at: 2.9), chair(at: 2.9)], path: [left, left], announcer: &announcer)
-        #expect(events[1].first?.text == "Chair ahead, 3 metres.")
+        #expect(events[1].first?.text == "Chair ahead, 3 metres. One step left.")
     }
 
     @Test("a blocked path up close says so")
@@ -259,7 +260,8 @@ struct ObstacleAnnouncerTests {
         var blocked = PathAssessment.blocked
         blocked.turn = .right
         let events = run([object("wall", at: 1.8), object("wall", at: 1.8)], path: [blocked, blocked], announcer: &announcer)
-        #expect(events[1].first?.text == "Wall ahead. Turn right.")
+        // "to get round it", so it isn't taken for a route turn from Maps
+        #expect(events[1].first?.text == "Wall ahead. Turn right to get round it.")
     }
 
     @Test("an obstacle at the corridor's edge is placed on its side")
@@ -268,6 +270,20 @@ struct ObstacleAnnouncerTests {
         let chair = object("chair", at: 1.8, bearing: RelativeBearing(degrees: 20))
         let events = run([chair, chair], path: [.clear, .clear], announcer: &announcer)
         #expect(events[1].first?.text == "Chair ahead on your right. Keep left.")
+    }
+
+    // No LiDAR, or no plan yet: the object's own side still says which way is freer.
+    @Test("without a path plan, something to one side says keep to the other")
+    func sideWithoutAPlan() {
+        var announcer = ObstacleAnnouncer()
+        let bench = object("bench", at: 1.8, bearing: RelativeBearing(degrees: 20))
+        let events = run([bench, bench], announcer: &announcer)
+        #expect(events[1].first?.text == "Bench ahead on your right. Keep left.")
+
+        var ahead = ObstacleAnnouncer()
+        let wall = object("wall", at: 1.8)
+        // straight ahead with no plan: either side could be wrong, so no advice
+        #expect(run([wall, wall], announcer: &ahead)[1].first?.text == "Wall ahead.")
     }
 
     // MARK: Eligibility and metadata
@@ -280,14 +296,14 @@ struct ObstacleAnnouncerTests {
         #expect(announcer.announcements(for: frame, hazards: [], at: 0.1).isEmpty)
     }
 
-    @Test("events expire quickly and carry a per-band dedup key")
+    @Test("events outlast one sentence in the queue and carry a per-band dedup key")
     func eventMetadata() throws {
         var announcer = ObstacleAnnouncer()
         let now = Date(timeIntervalSinceReferenceDate: 0)
         _ = announcer.announcements(for: [chair(at: 1.5)], hazards: [], at: 0, now: now)
         let event = try #require(announcer.announcements(for: [chair(at: 1.5)], hazards: [], at: 0.1, now: now).first)
 
-        #expect(event.expiresAt == now.addingTimeInterval(1.5))
+        #expect(event.expiresAt == now.addingTimeInterval(4))
         #expect(event.dedupKey == "path-chair-0")
         #expect(event.bearing == .ahead)
         #expect(event.category == .hazard && event.source == .obstacleDetection)
@@ -325,7 +341,8 @@ struct ObstacleAnnouncerTests {
         _ = other.announcements(for: [], hazards: step, at: 0.1)
         let stepEvent = other.announcements(for: [], hazards: step, at: 0.2).first
         #expect(stepEvent?.priority == .high)
-        #expect(stepEvent?.haptic == .attention)
+        // Obstruction Ahead → Warning, the haptics spec's one warning for any obstacle
+        #expect(stepEvent?.haptic == .obstacleNearer)
         #expect(stepEvent?.text == "Step down ahead, 1 metre.")
     }
 

@@ -95,8 +95,10 @@ struct ObstacleAnnouncer: Sendable {
     /// While still in the nearest band, and still walking, the warning is repeated this often.
     var repeatInterval: TimeInterval = 8.0
     /// A warning short of "Stop" about the same kind of thing as one spoken this recently is
-    /// sent haptic-only: in a room full of chairs, the second chair is a buzz, not a sentence.
-    var quietRepeatWindow: TimeInterval = 20
+    /// sent haptic-only, unless it says which way to go: in a room full of chairs, the second
+    /// chair straight ahead is a buzz, but "Chair ahead. Go left." is always said. The buzz is
+    /// the same for every obstacle, so this is kept short.
+    var quietRepeatWindow: TimeInterval = 8
     /// What the user asked to hear about. nil hears everything at `thresholds`.
     var alertFilter: AlertFilter?
     /// A detection this close to the map's blocked distance is what is blocking the path,
@@ -107,8 +109,10 @@ struct ObstacleAnnouncer: Sendable {
     /// Surface hazards worth speaking. `.unknown` is a hole in depth coverage, which dark
     /// or glossy floors produce constantly; it stays in the observation for the UI only.
     var announcedHazardTypes: Set<ElevationHazardType> = [.stepUp, .stepDown, .dropOff]
-    /// An announcement not delivered within this long is stale; the engine may drop it.
-    var announcementLifetime: TimeInterval = 1.5
+    /// An announcement not delivered within this long is stale; the engine may drop it. Long
+    /// enough to wait out one sentence already being spoken (a turn from Maps, say): a warning
+    /// is announced once per band, so one that goes stale in the queue is never heard.
+    var announcementLifetime: TimeInterval = 4
 
     /// Band state for one subject: the path, or one type of surface hazard.
     private struct BandState {
@@ -429,8 +433,10 @@ struct ObstacleAnnouncer: Sendable {
         // Obstruction Ahead → Warning, even when the speech says which way to go round it.
         let (priority, haptic) = urgency(ofBand: band, of: bands.count)
         guard admit(priority, at: time) else { return nil }
-        // Only a fresh warning can go quiet; a nearer band or new advice within one is news.
-        let hapticOnly = path.announcedBand == nil && band < stopBand
+        // Only a fresh warning can go quiet; a nearer band or new advice within one is news,
+        // and so is anything that says which way to go.
+        let hasAdvice = SpokenPhrasing.advice(for: advicePath, bearing: subject.bearing, critical: false) != nil
+        let hapticOnly = path.announcedBand == nil && band < stopBand && !hasAdvice
             && subject.label == lastWarnedLabel && time - lastWarnedAt < quietRepeatWindow
         path.spoke(band: band, direction: direction, isStop: band == stopBand, directed: !hapticOnly && side(of: advicePath) != nil, at: time)
         if !hapticOnly {

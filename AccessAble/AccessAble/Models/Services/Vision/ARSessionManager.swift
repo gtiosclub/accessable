@@ -51,7 +51,6 @@ final class ARSessionManager: NSObject, @unchecked Sendable {
     private let status = Mutex(GuidanceStatus.idle)
     private let statusBroadcaster = Broadcaster<GuidanceStatus>(replaysLatest: true)
     private let recoveryTimeout = Mutex<Task<Void, Never>?>(nil)
-    private let interruptionHandler = Mutex<(@Sendable (_ isInterrupted: Bool) -> Void)?>(nil)
     /// Whether the classified mesh (T36) is wanted. Building it is heavy enough to pull the
     /// camera from 60 to about 34 fps and slow every analyzed frame, and only "take me to…"
     /// uses it (to find doors), so it runs only while that is active.
@@ -83,9 +82,10 @@ final class ARSessionManager: NSObject, @unchecked Sendable {
     private let log = Logger(subsystem: "AccessAble", category: "ARSessionManager")
 
     /// How long ARKit is given to relocalize after an interruption before guidance is
-    /// declared stopped (T27). Relocalization normally lands in a second or two; past this
-    /// the user is standing still waiting for guidance that is not coming back.
-    static let relocalizationTimeout: Duration = .seconds(5)
+    /// declared stopped (T27), which `GuidanceRecovery` answers with a fresh start.
+    /// Relocalization normally lands in a second or two, but outdoors at night, with little
+    /// detail in view, it can take several; 5 s declared working sessions lost.
+    static let relocalizationTimeout: Duration = .seconds(10)
 
     init(clock: any Clock<Duration> = ContinuousClock(), now: @escaping @Sendable () -> Date = { .now }) {
         self.clock = clock
@@ -427,7 +427,7 @@ final class ARSessionManager: NSObject, @unchecked Sendable {
         cancelRecoveryTimeout()
         session.pause()
         setRunningTracking(nil)
-        setStatus(.interrupted)
+        setStatus(.lentToCall)
         return token
     }
 
@@ -463,12 +463,6 @@ final class ARSessionManager: NSObject, @unchecked Sendable {
 
     /// How many frame handlers are subscribed (tests).
     var frameHandlerCount: Int { handlers.withLock { $0.count } }
-
-    /// Called when the system takes the camera away (phone locked, app in the background, a
-    /// call) and when it gives it back. Not called for `stop()`.
-    func setInterruptionHandler(_ handler: (@Sendable (_ isInterrupted: Bool) -> Void)?) {
-        interruptionHandler.withLock { $0 = handler }
-    }
 
     // MARK: - Diagnostics
 
@@ -548,6 +542,10 @@ extension ARSessionManager: ARSessionDelegate {
             handler(frame)
         }
         publishGeoUpdate(from: frame, in: session)
+        // ARKit reports tracking-state *changes*; if tracking never left normal during an
+        // interruption, no change comes and recovery would only end by timing out. A frame
+        // with normal tracking is the same evidence.
+        if case .normal = frame.camera.trackingState { trackingBecameNormal() }
     }
 
     func session(_ session: ARSession, cameraDidChangeTrackingState camera: ARCamera) {
@@ -572,7 +570,7 @@ extension ARSessionManager: ARSessionDelegate {
         case .interrupted, .recovering:
             cancelRecoveryTimeout()
             setStatus(.running)
-        case .idle, .running, .stopped, .unavailable:
+        case .idle, .running, .lentToCall, .stopped, .unavailable:
             break
         }
     }
@@ -589,7 +587,6 @@ extension ARSessionManager: ARSessionDelegate {
         log.notice("ARKit session interrupted")
         cancelRecoveryTimeout()
         setStatus(.interrupted)
-        interruptionHandler.withLock { $0 }?(true)
     }
 
     func sessionInterruptionEnded(_ session: ARSession) {
@@ -599,7 +596,6 @@ extension ARSessionManager: ARSessionDelegate {
         // and until it does, world coordinates mean nothing.
         setStatus(.recovering)
         scheduleRecoveryTimeout()
-        interruptionHandler.withLock { $0 }?(false)
     }
 }
 
@@ -629,6 +625,9 @@ enum GuidanceStatus: Equatable, Sendable {
     case running
     /// Backgrounded, a phone call, or Siri. ARKit delivers nothing at all until it ends.
     case interrupted
+    /// A video call has the camera (`beginCallCameraOwnership`); it comes back when the call
+    /// ends. Not announced: the call is the user's own doing.
+    case lentToCall
     /// The interruption ended and ARKit is relocalizing. The remembered floor and occupancy
     /// map are anchored in world coordinates, so they hold only if relocalization succeeds.
     case recovering
@@ -639,30 +638,42 @@ enum GuidanceStatus: Equatable, Sendable {
 }
 
 extension GuidanceStatus {
+    static let cameraOn = "Camera on."
+    static let cameraOff = "Camera off."
+
     /// What to say on moving from `previous` into this status; nil when there is nothing
-    /// worth saying.
+    /// worth saying. Just "Camera off." and "Camera on.":
+    /// - off when a running camera is interrupted or fails;
+    /// - on only once tracking works again (relocalized, or restarted after a stop), never
+    ///   when ARKit merely hands the camera back.
     ///
-    /// An interruption and its end are announced by `ARSceneAnalyzer`'s interruption
-    /// handler ("Camera paused. Obstacle warnings are off." / "Camera back on…"), so they
-    /// say nothing here; saying them twice would bury the next warning. What this adds is
-    /// guidance failing to come back, and coming back after it had stopped.
+    /// A call borrowing the camera (`.lentToCall`) and giving it back say nothing; failing to
+    /// come back after it is a stop like any other, and says "Camera off."
+    ///
+    /// A stop while already off (relocalization timing out) says nothing: the user has heard
+    /// "Camera off.", and `GuidanceRecovery` restarts it straight away, which ends in
+    /// "Camera on." So an interruption is two words each way, not a failure message
+    /// followed by a recovery one.
     func announcement(after previous: GuidanceStatus) -> AnnouncementEvent? {
         switch (previous, self) {
-        case (.stopped, .running):
+        case (.interrupted, .running), (.recovering, .running), (.stopped, .running):
             AnnouncementEvent(
                 category: .system,
                 priority: .high,
-                text: "Camera guidance restored.",
+                text: Self.cameraOn,
                 source: .system,
-                dedupKey: "guidance-restored"
+                dedupKey: "camera-on"
             )
-        case (_, .stopped(let reason)):
+        // Already off: said when the interruption began.
+        case (.interrupted, .stopped), (.recovering, .stopped):
+            nil
+        case (.running, .interrupted), (_, .stopped):
             AnnouncementEvent(
                 category: .system,
-                priority: .critical,
-                text: "Camera guidance has stopped. \(reason)",
+                priority: .high,
+                text: Self.cameraOff,
                 source: .system,
-                dedupKey: "guidance-stopped"
+                dedupKey: "camera-off"
             )
         case (_, .unavailable):
             AnnouncementEvent(
@@ -682,7 +693,7 @@ extension GuidanceStatus {
     /// camera for good.
     var keepsScreenAwake: Bool {
         switch self {
-        case .running, .interrupted, .recovering: true
+        case .running, .interrupted, .recovering, .lentToCall: true
         case .idle, .stopped, .unavailable: false
         }
     }

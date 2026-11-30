@@ -16,10 +16,11 @@ struct GuidanceRecoveryTests {
         guidance.send(.interrupted)
         guidance.send(.stopped(reason: "Tracking could not be recovered."))
         guidance.send(.running)
-        await sink.waitFor("guidance-restored")
+        await sink.waitFor("camera-on")
 
         #expect(guidance.restartCount == 1)
-        #expect(sink.keys == ["guidance-stopped", "guidance-stopped", "guidance-restored"])
+        // off when it stopped; the second stop came while already off
+        #expect(sink.keys == ["camera-off", "camera-on"])
         recovery.release()
     }
 
@@ -35,15 +36,16 @@ struct GuidanceRecoveryTests {
         guidance.send(.running)
         guidance.send(.stopped(reason: "second"))
         guidance.send(.running)
-        await sink.waitFor("guidance-restored")
-        await sink.waitFor("guidance-restored")
+        await sink.waitFor("camera-on")
+        await sink.waitFor("camera-on")
 
         #expect(guidance.restartCount == 2)
         recovery.release()
     }
 
+    // "Camera off." already said it; a failed restart adds no second message
     @Test(.timeLimit(.minutes(1)))
-    func aFailedRestartIsAnnounced() async throws {
+    func aFailedRestartSaysCameraOffOnce() async throws {
         let guidance = FakeGuidance(restartFails: true)
         let sink = RecordingSink()
         let recovery = GuidanceRecovery()
@@ -51,9 +53,71 @@ struct GuidanceRecoveryTests {
         try await guidance.waitForSubscribers(1)
 
         guidance.send(.stopped(reason: "Tracking could not be recovered."))
-        await sink.waitFor("guidance-restart-failed")
+        for await _ in guidance.restarts { break }
+        await sink.waitFor("camera-off")
 
-        #expect(sink.keys == ["guidance-stopped", "guidance-restart-failed"])
+        #expect(sink.keys == ["camera-off"])
+        recovery.release()
+    }
+
+    // An interruption is "Camera off." then "Camera on." once tracking works: the timeout
+    // in between restarts quietly instead of announcing a failure.
+    @Test(.timeLimit(.minutes(1)))
+    func anInterruptionIsOffThenOn() async throws {
+        let guidance = FakeGuidance()
+        let sink = RecordingSink()
+        let recovery = GuidanceRecovery()
+        recovery.hold(guidance, announcements: sink)
+        try await guidance.waitForSubscribers(1)
+
+        guidance.send(.interrupted)
+        guidance.send(.recovering)
+        guidance.send(.stopped(reason: "Tracking could not be recovered."))
+        guidance.send(.running)
+        await sink.waitFor("camera-on")
+
+        #expect(guidance.restartCount == 1)
+        #expect(sink.keys == ["camera-off", "camera-on"])
+        #expect(sink.texts == ["Camera off.", "Camera on."])
+        recovery.release()
+    }
+
+    // A video call borrowing the camera isn't announced, going or coming back
+    @Test(.timeLimit(.minutes(1)))
+    func aCallTakingTheCameraIsSilent() async throws {
+        let guidance = FakeGuidance()
+        let sink = RecordingSink()
+        let recovery = GuidanceRecovery()
+        recovery.hold(guidance, announcements: sink)
+        try await guidance.waitForSubscribers(1)
+
+        guidance.send(.lentToCall)
+        guidance.send(.running)
+        // then a real interruption is announced as usual
+        guidance.send(.interrupted)
+        await sink.waitFor("camera-off")
+
+        #expect(sink.keys == ["camera-off"])
+        #expect(guidance.restartCount == 0)
+        recovery.release()
+    }
+
+    // Failing to come back after a call is news, since the call's pause wasn't announced
+    @Test(.timeLimit(.minutes(1)))
+    func notComingBackAfterACallSaysCameraOff() async throws {
+        let guidance = FakeGuidance()
+        let sink = RecordingSink()
+        let recovery = GuidanceRecovery()
+        recovery.hold(guidance, announcements: sink)
+        try await guidance.waitForSubscribers(1)
+
+        guidance.send(.lentToCall)
+        guidance.send(.stopped(reason: "No camera."))
+        await sink.waitFor("camera-off")
+        for await _ in guidance.restarts { break }
+
+        #expect(sink.keys == ["camera-off"])
+        #expect(guidance.restartCount == 1)
         recovery.release()
     }
 
@@ -68,10 +132,10 @@ struct GuidanceRecoveryTests {
         try await guidance.waitForSubscribers(1)
 
         guidance.send(.running)
-        await sink.waitFor("guidance-restored")
+        await sink.waitFor("camera-on")
 
         #expect(guidance.restartCount == 0)
-        #expect(sink.keys == ["guidance-restored"])
+        #expect(sink.keys == ["camera-on"])
         recovery.release()
     }
 
@@ -88,7 +152,7 @@ struct GuidanceRecoveryTests {
         guidance.send(.stopped(reason: "Tracking could not be recovered."))
         for await _ in guidance.restarts { break }
         #expect(guidance.restartCount == 1)
-        #expect(sink.keys == ["guidance-stopped"])
+        #expect(sink.keys == ["camera-off"])
 
         recovery.release()
         try await guidance.waitForSubscribers(0)
@@ -137,10 +201,10 @@ struct GuidanceStatusMonitorTests {
 
         guidance.send(.stopped(reason: "Tracking could not be recovered."))
         guidance.send(.running)
-        await sink.waitFor("guidance-restored")
+        await sink.waitFor("camera-on")
 
         #expect(guidance.restartCount == 1)
-        #expect(sink.keys == ["guidance-stopped", "guidance-restored"])
+        #expect(sink.keys == ["camera-off", "camera-on"])
         monitor.stop()
         try await guidance.waitForSubscribers(0)
     }

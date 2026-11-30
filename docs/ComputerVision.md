@@ -113,7 +113,7 @@ Both were approved by the tech lead and kept to the minimum. Nothing outside CV 
 |---|---|---|
 | `Detection.trackID` | `Int?` → `UUID?` | Tracking (T15) and announcement state (T16) key objects by UUID; this is now how track identity reaches everyone. |
 | `SceneObservation.elevationHazards` | New `[ElevationHazard]`, nearest first. `ElevationHazard` moved from `Models/Vision` to `Models/Core` with it. | The UI was reading hazards from the analyzer outside the contract. |
-| `AnnouncementEvent.hapticOnly` | New `Bool`, default `false`. The engine plays the haptic and skips speech, unless the user has haptics off or the event has no haptic. | A second warning about the same kind of thing within 20 s is a buzz, not another sentence. |
+| `AnnouncementEvent.hapticOnly` | New `Bool`, default `false`. The engine plays the haptic and skips speech, unless the user has haptics off or the event has no haptic. | A second warning about the same kind of thing within 8 s, with no way round to give, is a buzz, not another sentence. |
 | `GuidanceProfile.alertFilter` | New `AlertFilter` (danger bar and warning distance), default medium-and-above within 2.5 m. Older saved profiles load with the default. | The user's alert settings from the Live screen apply on trips too. |
 
 ### Contracts CV produces and consumes
@@ -198,21 +198,24 @@ protocol AnnouncementSink { func submit(_ event: AnnouncementEvent) async }
 7. **Identity before announcing.** Announcements key on track IDs, so each object is announced
    once per distance band, not once per frame.
 8. **CV never speaks.** Announcements are `AnnouncementEvent`s with priority, haptic, bearing,
-   dedup key and a 1.5 s expiry; the engine (3.3) applies the user's profile and decides.
+   dedup key and a 4 s expiry (long enough to wait out one sentence, since each band is said
+   once); the engine (3.3) applies the user's profile and decides, and puts a hazard ahead of
+   anything else queued at the same priority, such as a turn from Maps.
 9. **OCR is off the safety path.** It runs beside the pipeline at most once a second.
 10. **Swappable object model.** `ObjectDetector` takes the model name; any Core ML detector
     exported with built-in NMS drops in. `hazardLabels` is the only COCO-specific part.
 11. **One limit on how much the camera says.** Each announcer keeps itself quiet, but none
     knows what the others said. `SpeechBudget` runs after all of them: at most one event per
-    frame (the most urgent), and nothing spoken within 3 s of the last unless it is more
-    urgent. "Stop" always gets through; haptic-only events don't use up the gap.
+    frame (the most urgent, a hazard winning a tie), and nothing spoken within 3 s of the last
+    unless it is more urgent or is a hazard following something that wasn't (a sign, the
+    sidewalk guide). "Stop" always gets through; haptic-only events don't use up the gap.
 12. **The user chooses what is worth hearing.** `DangerLevel` rates every label (vehicles and
     drop-offs critical; poles, kerbs and anything unnamed high; furniture and people medium;
     things on a table low). `AlertFilter` drops what is below the user's bar and moves the
     first warning to their distance. Two things are never filtered: anything in the path
     inside the 1.2 m "Stop" band, and drop-offs, which also keep at least 2.5 m.
 13. **Quiet by default.** The 2.5 m warning goes haptic-only for a repeat of the same kind of
-    thing within 20 s; "Stop" is not repeated to someone standing still; advice changes are
+    thing within 8 s, unless it says which way to go; "Stop" is not repeated to someone standing still; advice changes are
     spoken at most every 8 s; approaching people are announced only when urgent (< 1.5 s).
 14. **The Live screen shows what the voice says.** The status strip and the one outline come
     from the announcer's own confirmed warning (`ObstacleAnnouncer.currentWarning`), not a
@@ -250,8 +253,11 @@ protocol AnnouncementSink { func submit(_ event: AnnouncementEvent) async }
     and rejects posters and prices. `SignAnnouncer` groups lines into plates and speaks a sign
     once two reads agree, with a clock direction and distance from depth. "Take me to Room 0266"
     matches room numbers, not the word "room".
-21. **Direction you can hear and feel, after Project Guideline.** Short of "Stop", a warning with a
-    way round buzzes the turnLeft / turnRight pattern. With Sound cues on (the profile's spatial
+21. **Direction you can hear, after Project Guideline.** Every band says which way round when it
+    can: from the path plan, or without one (no LiDAR, or not enough mapped yet) from the
+    object's own side ("Bench ahead on your right. Keep left."). A turn to get past something
+    says "Turn left to get round it.", so it isn't taken for a route turn from Maps. The haptics
+    spec plays one warning for any obstacle, so the buzz doesn't carry the side. With Sound cues on (the profile's spatial
     audio channel), a beep placed in 3D on the side to move towards repeats faster for a bigger
     sidestep and rises in pitch as the obstacle nears (`SteeringCue`, `SteeringTones`).
 22. **Ground segmentation checks drop-offs.** Apple's Core ML DETR (COCO-panoptic, about 18 ms on the
@@ -291,7 +297,7 @@ a physical device by the integrator; see **Device validation**.
 | T13 YOLO / Core ML | Deshna | #107 | Integrated | `ObjectDetector.swift`, `DetectionFusion.swift` | Lazy model load, 0.5 threshold, people left to T14, fusion with geometry added. Fusion is strict: only `fusableLabels` (collidable things and people) transfer, the boxes must overlap mutually (≥50% of the smaller, ≥20% of the larger) and their depths must agree within 0.5 m or 25%. Before that a seated person behind a chair renamed the chair "person", and a phone on a desk renamed the desk. The bundled model itself (originally YOLO11n) was replaced by T31 — see that row below and "Known limitations". |
 | T14 People detection | Rison | direct commit | Integrated | `PeopleDetector.swift` | Unchanged; people now get distances. |
 | T15 Object tracking | Petr | #103 | Integrated | `ObjectTracker.swift` | ARKit time, age-based expiry, generic "obstacle" label compatible, writes `trackID`. Image velocity dropped (unused). |
-| T16 Alert thresholds | Smitha | #105 | Rewritten twice, integrated | `ObstacleAnnouncer.swift` | Emits `AnnouncementEvent`s about the *path*, not per object. The occupancy map's blocked distance sets the band (`BlockedAhead`); detections only name what blocks ("chair", "wall", else "obstacle"). Two bands by default: a warning with the way round at 2.5 m, "Stop" at 1.2 m. Spoken when first confirmed (2 frames, 0.35 m hysteresis), on escalation, when the advice changes — and a new direction must hold 1 s to count, then wait 4 s since the last word — and as a reminder every 8 s at the stop band. "Path clear" only after a stop. At most one announcement per 2.5 s unless more urgent; navigation cues wait 2.5 s after a path warning. Phrasing is short: "Chair ahead. Go left." / "Stop. Wall ahead. Turn right." / "Stop. Wall ahead. No clear path. Turn around slowly." Kerbs and steps: same rules per type, 3 frames to confirm, 8 s repeat hold; `.unknown` not spoken. |
+| T16 Alert thresholds | Smitha | #105 | Rewritten twice, integrated | `ObstacleAnnouncer.swift` | Emits `AnnouncementEvent`s about the *path*, not per object. The occupancy map's blocked distance sets the band (`BlockedAhead`); detections only name what blocks ("chair", "wall", else "obstacle"). Two bands by default: a warning with the way round at 2.5 m, "Stop" at 1.2 m. Spoken when first confirmed (2 frames, 0.35 m hysteresis), on escalation, when the advice changes — and a new direction must hold 1 s to count, then wait 4 s since the last word — and as a reminder every 8 s at the stop band. "Path clear" only after a stop. At most one announcement per 2.5 s unless more urgent; navigation cues wait 2.5 s after a path warning. Phrasing is short: "Chair ahead. Go left." / "Stop. Turn right to get round it." / "Stop. Wall ahead. No clear path. Turn around slowly." Kerbs and steps: same rules per type, 3 frames to confirm, 8 s repeat hold; `.unknown` not spoken. |
 | T17 OCR | Smitha | #114 | Integrated | `TextDetector.swift`, `RecognizedTextMemory.swift`, `TextReader.swift` | Off the safety path at ≤1 Hz; confidence filter and de-duplication. |
 | T18 Instant descriptions | Smitha | #112 | Integrated | `SceneDescriptionBuilder.swift` | Hazards first, capped at four items, speakable empty scene; serves `describeCurrentScene()`. |
 | T19 Ask AI | Deshna, Nish | #144 | Integrated, not on device yet | `AskAI.swift`, `ImageFacts.swift`, `ARSceneAnalyzer.ask` | On-device only. Facts: the latest `SceneObservation` (objects, people, kerbs with distance and direction, as in T18) plus text (T17's `TextDetector`), scene labels and each object's main colour read from one still frame. Foundation Models answers from those facts, a template where Apple Intelligence is unavailable; iOS 26's model is text-only, so it never sees the image. Outside the obstacle pipeline. Camera guidance screen has an Ask AI section; Home has none yet. If the model fails (guardrail, context window), the template answers instead. The answer is spoken only through VoiceOver until the announcement engine (3.3) lands. |
@@ -308,7 +314,7 @@ Same caveat: none of this has been checked on a device by the integrator.
 | T23 Ask AI priorities | Nish | #176 | `AIPriorities.swift`, Settings | The user ranks hazards, navigation, people, signs, landmarks; the prompt and the answer's sentences follow that order. Close hazards still come first. Stacked on #175. |
 | T24 Ask AI rules | Nish | #175 | `AskAIRules.swift` | Every answer (model or template) is cut to two sentences / 40 words, "can't tell" when nothing was found, a close hazard prepended, recent sentences not repeated, and safety claims removed. Integration fix: a negation only cancels a claim in its own clause ("There aren't any cars, so you can cross." is removed). |
 | T26 Describe from Home | Deshna | #183 | `ARSceneAnalyzer.describeCurrentScene` | Starts the camera for up to 8 frames / 3 s when no camera screen is open, then stops it. |
-| T27 Guidance kept alive | Rison | #186 | `ARSessionManager` (`GuidanceStatus`), `GuidanceStatusMonitor` | Screen stays awake while guidance runs. Silent on interruptions, "Camera guidance restored." when it returns, one automatic restart if relocalization fails within 5 s. |
+| T27 Guidance kept alive | Rison | #186 | `ARSessionManager` (`GuidanceStatus`), `GuidanceStatusMonitor` | Screen stays awake while guidance runs. Says just "Camera off." when it is interrupted or fails and "Camera on." once tracking works again (seen on any frame, not only on ARKit's tracking-change callback); a call borrowing the camera (`.lentToCall`) is silent. If relocalization takes over 10 s it restarts once, quietly, ending in "Camera on." |
 | T32 Camera quality hints | Smitha | #178 | `CameraQualityEvaluator.swift`, `ImageSharpness.swift` | "Tilt your phone upward/downward", "Too dark", "Hold steady". Integration fix: normal priority, a problem must last 1 s, repeats at most every 10 s. Thresholds (±0.35 forward-Y, 250 lux, sharpness 4) need device tuning. |
 | T33 Non-LiDAR distances | Rison | #188 | `GroundContactDistance.swift`, `ObjectSizePrior.swift`, `EstimatedDistance.swift` | Floor contact from ARKit feature points plus a height prior per class. `Detection.distanceAccuracy`; estimates are spoken "about 2 metres" and warnings band on the near end of the uncertainty. LiDAR devices are unchanged. |
 | T34 Approaching objects | Rison | #189 | `MotionTracker.swift`, `ApproachAssessment.swift`, `ApproachAnnouncer.swift` | Least-squares velocity over 0.6 s, user motion removed, closest-approach time. "Stop." inside 1.5 s, a warning inside 3 s. Tune in a busy hallway: anyone passing within ~1 m counts. |
@@ -457,8 +463,8 @@ developer readout shows the guide's reading.
 - **Announcements are untested end to end on a device.** `AppServices.live` now runs
   Interaction's `AnnouncementEngine` (3.3) with `CoreHapticsRenderer` (3.2).
 - **No obstacle warnings while the phone is locked or the app is in the background.** ARKit
-  cannot run there. A trip's turns carry on, and the user is told "Camera paused. Obstacle
-  warnings are off." when the session is interrupted.
+  cannot run there. A trip's turns carry on, and the user is told "Camera off." when the
+  session is interrupted and "Camera on." once it is tracking again.
 - **Coverage that simply stops is not a drop-off in the live pipeline.** A fall with lower
   ground visible beyond the hole is reported, but `ElevationTuning.expectedMaxDistance` stays
   nil: a pitched-down camera and dark ground also end coverage early, so it would cry wolf.

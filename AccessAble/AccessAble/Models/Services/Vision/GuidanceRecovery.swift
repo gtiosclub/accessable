@@ -1,8 +1,9 @@
 import Foundation
+import OSLog
 import Synchronization
 
-/// Says when camera guidance stops or comes back, and asks for one restart when a session
-/// cannot recover on its own (T27), for as long as anyone holds it.
+/// Says "Camera off." and "Camera on." as camera guidance stops and comes back, and asks for
+/// one restart when a session cannot recover on its own (T27), for as long as anyone holds it.
 ///
 /// One per app (`AppServices.guidanceRecovery`), shared by the trip and the camera screen: both
 /// hold the one `ARSession`, and two watchers would restart it twice and say everything twice.
@@ -36,6 +37,8 @@ final class GuidanceRecovery: Sendable {
         task?.cancel()
     }
 
+    private static let log = Logger(subsystem: "AccessAble", category: "GuidanceRecovery")
+
     private static func watch(_ provider: any GuidanceStatusProviding, announcements: any AnnouncementSink) async {
         var status = provider.guidanceStatus
         /// One automatic restart per failure. A session that fails again straight away is a
@@ -54,13 +57,10 @@ final class GuidanceRecovery: Sendable {
             do {
                 try await provider.restartGuidance()
             } catch {
-                await announcements.submit(AnnouncementEvent(
-                    category: .system,
-                    priority: .critical,
-                    text: "Camera guidance could not restart. \(error.localizedDescription)",
-                    source: .system,
-                    dedupKey: "guidance-restart-failed"
-                ))
+                // A stop from running has just said "Camera off."; one after an interruption
+                // said it when the interruption began. Either way the user knows; this only
+                // records that it is staying off.
+                log.error("guidance restart failed: \(error.localizedDescription, privacy: .public)")
             }
         }
     }

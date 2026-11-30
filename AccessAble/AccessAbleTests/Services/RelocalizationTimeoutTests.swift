@@ -23,7 +23,7 @@ struct RelocalizationTimeoutTests {
             #expect(status == .stopped(reason: "Tracking could not be recovered."))
             break
         }
-        #expect(ARSessionManager.relocalizationTimeout == .seconds(5))
+        #expect(ARSessionManager.relocalizationTimeout == .seconds(10))
     }
 
     @Test(.timeLimit(.minutes(1)))

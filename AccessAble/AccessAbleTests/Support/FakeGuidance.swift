@@ -133,6 +133,7 @@ final class RecordingSink: AnnouncementSink, Sendable {
     }
 
     var keys: [String?] { submitted.withLock { $0.map(\.dedupKey) } }
+    var texts: [String] { submitted.withLock { $0.map(\.text) } }
 
     func submit(_ event: AnnouncementEvent) async {
         submitted.withLock { $0.append(event) }

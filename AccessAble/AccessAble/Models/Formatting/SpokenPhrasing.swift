@@ -118,7 +118,7 @@ enum SpokenPhrasing {
 
     /// The sentence for something blocking the path, at the urgency of its distance band:
     ///
-    /// - normal: "Chair ahead, 3 metres." — information, no instruction yet.
+    /// - normal: "Chair ahead, 3 metres. Go left." — how far, and which way round when known.
     /// - high: "Wall ahead. Go left." — the instruction comes from `path`.
     /// - critical: "Stop. One step left." — what to do, in as few words as possible. The
     ///   screen shows what it is; without advice it is "Stop. Wall ahead."
@@ -138,7 +138,9 @@ enum SpokenPhrasing {
         } else {
             sentences.append("\(name) \(place).")
         }
-        if priority >= .high, let advice = advice(for: path, bearing: detection.bearing, critical: priority == .critical) {
+        // Every band says which way round when it can: the first warning is the one that
+        // leaves time to step aside.
+        if let advice = advice(for: path, bearing: detection.bearing, critical: false) {
             sentences.append(advice)
         }
         return sentences.joined(separator: " ")
@@ -175,28 +177,40 @@ enum SpokenPhrasing {
         return "\(name) ahead, \(shortDistance(Double(hazard.distance)))."
     }
 
-    /// "One step left." / "Bear right, 2 o'clock." / "Keep right." / "Turn left." / "Narrow gap
-    /// ahead." — what to do about what is in the way. A gap that was seen is a number of
-    /// steps, or a clock direction when it is too far to the side to step to; "Turn" means
-    /// nothing passable is in view and that side has more room. nil when there is nothing to add.
+    /// "One step left." / "Bear right, 2 o'clock." / "Keep right." / "Turn left to get round
+    /// it." / "Narrow gap ahead." — what to do about what is in the way. A gap that was seen is
+    /// a number of steps, or a clock direction when it is too far to the side to step to; a
+    /// turn means nothing passable is in view and that side has more room. It says "to get
+    /// round it" so it can't be taken for a route turn from Maps ("Turn left onto…").
+    ///
+    /// Without a path plan (no LiDAR, or the map hasn't seen enough yet) the object's own side
+    /// still says which way is freer: something on the right means keep left. Straight ahead
+    /// with no plan says nothing, since either side could be the wrong one.
+    /// nil when there is nothing to add.
     static func advice(for path: PathAssessment?, bearing: RelativeBearing?, critical: Bool) -> String? {
-        guard let path else { return nil }
+        guard let path else { return awayFrom(bearing) }
         switch path.clearDirection {
         case .left, .right:
             return sidestep(path.sidestep, ahead: path.blockedDistance, side: path.clearDirection == .left ? "left" : "right")
         case .blocked:
-            if let turn = path.turn { return turn == .left ? "Turn left." : "Turn right." }
+            if let turn = path.turn { return turn == .left ? "Turn left to get round it." : "Turn right to get round it." }
             return critical ? "No clear path. Turn around slowly." : nil
         case .ahead:
             if path.isNarrow { return "Narrow gap ahead." }
             if let sidestep = path.sidestep, abs(sidestep) >= 0.15 {
                 return sidestep < 0 ? "Keep left." : "Keep right."
             }
-            switch bearing?.side {
-            case .slightlyRight, .right: return "Keep left."
-            case .slightlyLeft, .left: return "Keep right."
-            default: return nil
-            }
+            return awayFrom(bearing)
+        }
+    }
+
+    /// "Keep left." for something on the right, and the other way round; nil when it is
+    /// straight ahead or the side isn't known.
+    private static func awayFrom(_ bearing: RelativeBearing?) -> String? {
+        switch bearing?.side {
+        case .slightlyRight, .right: "Keep left."
+        case .slightlyLeft, .left: "Keep right."
+        default: nil
         }
     }
 
