@@ -155,7 +155,7 @@ struct LandingView: View {
     }
 
     private var searchButton: some View {
-        Button("Search Destination") { router.push(.search) }
+        AgentButton("Search Destination") { router.push(.search) }
             .buttonStyle(.pill(.primary))
     }
 }

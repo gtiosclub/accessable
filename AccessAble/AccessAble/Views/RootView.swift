@@ -3,6 +3,12 @@ import SwiftUI
 /// Decides between onboarding and the main app.
 struct RootView: View {
     @Environment(AppViewModel.self) private var app
+    /// On from the first frame so the landing page doesn't flash first; only drawn when the
+    /// app opened straight into the main flow, and turned off for good after launch.
+    @State private var showsWelcomeBack = true
+
+    /// How long "Welcome back" stays before the landing page shows.
+    static let welcomeBackDuration: Duration = .seconds(1.5)
 
     var body: some View {
         Group {
@@ -16,6 +22,22 @@ struct RootView: View {
             appContent
             #endif
         }
+        .overlay {
+            if showsWelcomeBack, app.hasCompletedOnboarding {
+                WelcomeBackView()
+                    .onTapGesture { hideWelcomeBack() }
+                    .transition(.opacity)
+            }
+        }
+        .task {
+            guard showsWelcomeBack else { return }
+            guard app.hasCompletedOnboarding else {
+                showsWelcomeBack = false
+                return
+            }
+            try? await Task.sleep(for: Self.welcomeBackDuration)
+            hideWelcomeBack()
+        }
         // The redesign is dark throughout; this also keeps the status bar light.
         .preferredColorScheme(.dark)
         .environment(\.avatars, app.services.avatars)
@@ -25,6 +47,10 @@ struct RootView: View {
         if app.services.accountsAvailable { AccountGateView(app: app) }
         else if app.hasCompletedOnboarding { MainFlowView() }
         else { OnboardingView(includesAccount: false) }
+    }
+
+    private func hideWelcomeBack() {
+        withAnimation(.easeOut(duration: 0.3)) { showsWelcomeBack = false }
     }
 }
 
@@ -89,19 +115,42 @@ private struct AccountGateView: View {
 /// Landing page and everything pushed from it.
 struct MainFlowView: View {
     @Environment(AppViewModel.self) private var app
+    @Environment(\.scenePhase) private var scenePhase
     @State private var router = AppRouter()
     @State private var resumeTrip: ResumeTripViewModel?
+    @State private var agentRegistry = AgentControlRegistry()
+    /// Made in `.task`, which runs once, so the view's init stays free of side effects.
+    @State private var agent: VoiceAgentViewModel?
     private let intents = IntentsModel.shared
 
     var body: some View {
         @Bindable var router = router
-        NavigationStack(path: $router.path) {
-            LandingView(services: app.services)
-                .navigationDestination(for: AppRoute.self) { route in
-                    destination(for: route)
-                }
+        // Stacked rather than a safe-area inset: screens inside the NavigationStack don't see an
+        // inset added outside it, and the bar would cover their bottom buttons.
+        VStack(spacing: 0) {
+            NavigationStack(path: $router.path) {
+                LandingView(services: app.services)
+                    .navigationDestination(for: AppRoute.self) { route in
+                        destination(for: route)
+                    }
+            }
+            if let agent {
+                VoiceAgentBar(agent: agent) { router.push(.settings) }
+                    .padding(.top, 4)
+                    .background(Color.black.ignoresSafeArea(edges: .bottom))
+            }
         }
         .environment(router)
+        .environment(\.agentRegistry, agentRegistry)
+        .task {
+            guard agent == nil else { return }
+            let agent = VoiceAgentViewModel(services: app.services, router: router, registry: agentRegistry)
+            self.agent = agent
+            await agent.start()
+        }
+        .onChange(of: scenePhase) { _, phase in
+            Task { await agent?.appActivityChanged(isActive: phase == .active) }
+        }
         .overlay(alignment: .top) {
             VolunteerRingBanner(services: app.services) { volunteer, ring in
                 router.push(.answerCall(volunteer, ring))
@@ -151,6 +200,8 @@ struct MainFlowView: View {
             ActiveTripView(plan: plan, services: app.services, recentPlaces: app.recentPlacesStore)
         case .settings:
             SettingsView(app: app)
+                // Changing a setting by voice asks first.
+                .environment(\.agentActionsNeedConfirmation, true)
         case .callHelp:
             CallHelpView()
         case .volunteers:

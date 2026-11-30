@@ -102,7 +102,7 @@ struct PlaceSearchView: View {
         }
         .alert("Rename saved place", isPresented: showsRenameAlert) {
             TextField("Label, e.g. Home or Class", text: $renameText)
-            Button("Save") { commitRename() }
+            AgentButton("Save") { commitRename() }
             Button("Cancel", role: .cancel) { renamingPlace = nil }
         } message: {
             if let renamingPlace {
@@ -466,7 +466,7 @@ struct PlaceSearchView: View {
                 VStack(alignment: .leading, spacing: 10) {
                     Text("No places match “\(search.searchText)”.")
                         .foregroundStyle(.white)
-                    Button("Clear filters") { search.clearFilters() }
+                    AgentButton("Clear filters") { search.clearFilters() }
                         .buttonStyle(.pill(.outline, size: .compact))
                 }
             }
@@ -495,7 +495,7 @@ struct PlaceSearchView: View {
             )
             .foregroundStyle(.white)
             if case .lookupFailed(let suggestion) = problem {
-                Button("Try again") { search.select(suggestion) }
+                AgentButton("Try again") { search.select(suggestion) }
                     .buttonStyle(.pill(.outline, size: .compact))
                     .accessibilityHint("Looks up \(suggestion.title) again")
             }
@@ -597,7 +597,7 @@ struct PlaceSearchView: View {
                 sectionTitle(title, systemImage: "clock.arrow.circlepath")
                 Spacer()
                 if showsClearAction && !places.isEmpty {
-                    Button("Clear recents") { confirmsClearRecents = true }
+                    AgentButton("Clear recents") { confirmsClearRecents = true }
                     .buttonStyle(.plain)
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(Theme.cyan)

@@ -32,6 +32,19 @@ enum InfoTopic: String, Codable, CaseIterable, Sendable {
         case .detailedDescription: "Detailed description of view (includes aesthetic appearances)"
         }
     }
+
+    /// Longer explanation, read by VoiceOver as the Settings row's hint.
+    var detail: String {
+        switch self {
+        case .directions: "Turns and distances along the route."
+        case .trafficAndCrowds: "How busy the street and sidewalk are."
+        case .openingsAndObstacles: "Open space ahead and anything in the way."
+        case .signsAndText: "Where recognized signs and text are, and how they look."
+        case .partiallyVisibleObjects: "Objects that are partly in view, and which way to move to capture them."
+        case .structureBasics: "Basic information, like size, distance and color, about structures and buildings."
+        case .detailedDescription: "A detailed description of the view, including how it looks."
+        }
+    }
 }
 
 /// How many times the app repeats the latest navigation instruction by itself (T49), before

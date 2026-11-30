@@ -1,7 +1,8 @@
 import SwiftUI
 
-/// Owner: User Interaction (3.1). Opened by the Info button: what you can say.
-/// On the trip screen, `onTry` lets each command be tried by tapping it.
+/// Owner: User Interaction (3.1). "Voice Commands", opened by the ear button: what you can
+/// say. Shown full screen with a back chevron. On the trip screen, `onTry` lets the
+/// commands that work there be tried by tapping them.
 struct VoiceCommandsSheet: View {
     var onTry: ((VoiceCommandHint) -> Void)?
     var onSimulateBlockedRoute: (() -> Void)?
@@ -11,65 +12,99 @@ struct VoiceCommandsSheet: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                HStack {
-                    Text("Voice Commands")
-                        .font(.largeTitle.bold())
-                        .accessibilityAddTraits(.isHeader)
-                    Spacer()
-                    CircleIconButton(systemImage: "xmark", label: "Close", diameter: 44) { dismiss() }
+            VStack(alignment: .leading, spacing: 36) {
+                VStack(alignment: .leading, spacing: 24) {
+                    ScreenHeader(title: "Voice Commands") { dismiss() }
+                    Text(onTry == nil
+                         ? "These are the commands you can tell the AI assistant to complete tasks for you."
+                         : "These are the commands you can tell the AI assistant to complete tasks for you. Tap one to try it.")
+                        .font(.body)
+                        .foregroundStyle(Theme.textOffWhite)
                 }
-                Text(onTry == nil
-                     ? "Unmute the microphone during a trip and say any of these."
-                     : "Unmute the microphone and say any of these, or tap one to try it.")
-                    .font(.body)
 
-                ForEach(VoiceCommandHint.allCases.filter { listsReport || $0 != .reportProblem }) { command in
-                    commandRow(command)
+                ForEach(VoiceCommandHint.Section.allCases) { section in
+                    commandSection(section)
                 }
 
                 if let onSimulateBlockedRoute {
-                    Text("Preview")
-                        .font(.title3.weight(.semibold))
-                        .padding(.top, 8)
-                        .accessibilityAddTraits(.isHeader)
-                    Button("Show a blocked route alert", action: onSimulateBlockedRoute)
-                        .buttonStyle(.pill(.outline))
+                    VStack(alignment: .leading, spacing: 16) {
+                        Text("Preview")
+                            .font(.title.bold())
+                            .accessibilityAddTraits(.isHeader)
+                        Button("Show a blocked route alert", action: onSimulateBlockedRoute)
+                            .buttonStyle(.pill(.outline))
+                    }
+                    .foregroundStyle(Theme.textOffWhite)
                 }
             }
-            .foregroundStyle(.white)
-            .padding(24)
+            .padding(.horizontal, 24)
+            .padding(.bottom, 32)
         }
         .background(Color.black.ignoresSafeArea())
-        .presentationDetents([.medium, .large])
-        .presentationDragIndicator(.visible)
+        .accessibilityAction(.escape) { dismiss() }
+    }
+
+    private func commandSection(_ section: VoiceCommandHint.Section) -> some View {
+        let commands = VoiceCommandHint.allCases.filter { $0.section == section && (listsReport || $0 != .reportProblem) }
+        return VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(section.rawValue)
+                    .font(.title.bold())
+                    .accessibilityAddTraits(.isHeader)
+                Text(section.context)
+                    .font(.subheadline)
+                    .foregroundStyle(Theme.lightGrey)
+            }
+            .foregroundStyle(Theme.textOffWhite)
+
+            VStack(spacing: 0) {
+                ForEach(Array(commands.enumerated()), id: \.element) { index, command in
+                    commandRow(command)
+                    if index < commands.count - 1 {
+                        Rectangle()
+                            .fill(Theme.goodButton)
+                            .frame(height: 1)
+                            .accessibilityHidden(true)
+                    }
+                }
+            }
+            .background(Theme.darkGrey, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        }
     }
 
     @ViewBuilder
     private func commandRow(_ command: VoiceCommandHint) -> some View {
-        let content = VStack(alignment: .leading, spacing: 4) {
-            Text("\u{201C}\(command.phrase)\u{201D}")
-                .font(.title3.weight(.semibold))
-            Text(command.summary)
-                .font(.subheadline)
-                .foregroundStyle(.white.opacity(0.85))
+        let content = HStack {
+            Text(command.phrases.map { "\u{201C}\($0)\u{201D}" }.joined(separator: " / "))
+                .font(.body)
+                .foregroundStyle(Theme.textOffWhite)
+                .multilineTextAlignment(.leading)
+            Spacer(minLength: 0)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(16)
-        .background(Theme.panel, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .padding(.horizontal, 24)
+        .padding(.vertical, 12)
+        .frame(minHeight: AccessibilityMetrics.minimumTapTarget)
+        .contentShape(Rectangle())
 
-        if let onTry {
-            Button { onTry(command) } label: { content.contentShape(Rectangle()) }
+        if let onTry, command.canTryOnTrip {
+            Button { onTry(command) } label: { content }
                 .buttonStyle(.plain)
-                .accessibilityHint("Tries this command now")
+                .accessibilityHint("\(command.summary) Tries this command now.")
         } else {
-            content.accessibilityElement(children: .combine)
+            content
+                .accessibilityElement(children: .combine)
+                .accessibilityHint(command.summary)
         }
     }
 }
 
-#Preview {
-    Color.black.sheet(isPresented: .constant(true)) {
-        VoiceCommandsSheet(onTry: { _ in }, onSimulateBlockedRoute: {})
-    }
+#Preview("From the landing page") {
+    VoiceCommandsSheet()
+        .preferredColorScheme(.dark)
+}
+
+#Preview("On a trip") {
+    VoiceCommandsSheet(onTry: { _ in }, onSimulateBlockedRoute: {})
+        .preferredColorScheme(.dark)
 }

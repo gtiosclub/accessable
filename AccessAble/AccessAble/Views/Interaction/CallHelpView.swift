@@ -31,7 +31,7 @@ struct CallHelpView: View {
                         HStack {
                             Text(error).font(.callout)
                             Spacer()
-                            Button("Dismiss") { model.dismissError() }
+                            AgentButton("Dismiss") { model.dismissError() }
                                 .foregroundStyle(Theme.cyan).minimumTapTarget()
                         }
                         .foregroundStyle(.white)

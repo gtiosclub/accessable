@@ -28,6 +28,16 @@ enum PlaceCategory: String, Codable, CaseIterable, Hashable, Sendable {
         case .publicTransit: "transit"
         }
     }
+
+    /// "Restaurant: Sunset Grill" on the landing map.
+    var singularName: String {
+        switch self {
+        case .restaurants: "Restaurant"
+        case .labeledPlaces: "Building"
+        case .parks: "Park"
+        case .publicTransit: "Transit"
+        }
+    }
 }
 
 struct SamplePlace: Identifiable, Hashable, Sendable {
@@ -84,6 +94,8 @@ struct SampleRoute: Identifiable, Hashable, Sendable {
     var minutes: Int
     var isRecorded: Bool
     var steps: [SampleRouteStep]
+    /// Short facts shown as tags after the time, e.g. "More Stairs", "Flat Road".
+    var tags: [String] = []
 }
 
 enum RoutePlanMode: Hashable, Sendable {
@@ -126,37 +138,81 @@ struct TripAnnouncement: Identifiable, Hashable, Sendable {
     }
 }
 
-/// Voice commands that the Info sheet lists. The first three can be tried on the trip screen.
+/// Voice commands that the Voice Commands page lists. Basics work from the landing page's
+/// microphone; Navigation commands (and Call Help) work during a trip and can be tried there
+/// by tapping them.
 enum VoiceCommandHint: String, CaseIterable, Identifiable, Sendable {
-    case repeatWarning
+    case openSettings
+    case goToDestination
+    case savedDestinations
+    case callHelp
     case describeSurroundings
     case describeLocation
     case pauseTrip
+    case resumeTrip
+    case repeatWarning
     case reportProblem
-    case callHelp
 
-    var id: Self { self }
+    enum Section: String, CaseIterable, Identifiable, Sendable {
+        case basics = "Basics"
+        case navigation = "Navigation"
 
-    var phrase: String {
-        switch self {
-        case .repeatWarning: "Repeat warning"
-        case .describeSurroundings: "Describe surroundings"
-        case .describeLocation: "Describe location"
-        case .pauseTrip: "Pause trip"
-        case .reportProblem: "Report construction"
-        case .callHelp: "Call help"
+        var id: Self { self }
+
+        /// Where the section's commands are heard.
+        var context: String {
+            switch self {
+            case .basics: "On the home screen"
+            case .navigation: "During a trip"
+            }
         }
     }
 
+    var id: Self { self }
+
+    var section: Section {
+        switch self {
+        case .openSettings, .goToDestination, .savedDestinations, .callHelp: .basics
+        case .describeSurroundings, .describeLocation, .pauseTrip, .resumeTrip, .repeatWarning, .reportProblem: .navigation
+        }
+    }
+
+    /// Ways to say it, shown as “one” / “another”.
+    var phrases: [String] {
+        switch self {
+        case .openSettings: ["Open settings"]
+        case .goToDestination: ["Go to [destination]"]
+        case .savedDestinations: ["Saved destinations"]
+        case .callHelp: ["Call help"]
+        case .describeSurroundings: ["Describe my surroundings"]
+        case .describeLocation: ["Describe my location", "Where am I?"]
+        case .pauseTrip: ["Pause this trip", "Pause Trip"]
+        case .resumeTrip: ["Resume this trip", "Resume Trip"]
+        case .repeatWarning: ["Repeat warning"]
+        case .reportProblem: ["Report construction"]
+        }
+    }
+
+    var phrase: String { phrases[0] }
+
     var summary: String {
         switch self {
-        case .repeatWarning: "Says the last obstacle warning again."
+        case .openSettings: "Opens Settings."
+        case .goToDestination: "Opens the place if it's found, otherwise Search Destination."
+        case .savedDestinations: "Opens Search Destination with your saved locations."
+        case .callHelp: "Starts a video call with an available volunteer."
         case .describeSurroundings: "Lists what the camera sees around you."
         case .describeLocation: "Tells you the street you're on and what's nearby."
         case .pauseTrip: "Pauses directions until you continue."
+        case .resumeTrip: "Continues a paused trip."
+        case .repeatWarning: "Says the last obstacle warning again."
         case .reportProblem: "Reports a problem where you are. Also say report blocked path, report closed entrance, report elevator, or report other."
-        case .callHelp: "Starts a video call with an available volunteer."
         }
+    }
+
+    /// Whether the trip screen can run it when tapped.
+    var canTryOnTrip: Bool {
+        section == .navigation || self == .callHelp
     }
 
     /// What the trip screen shows when the command is tried.
@@ -165,7 +221,7 @@ enum VoiceCommandHint: String, CaseIterable, Identifiable, Sendable {
         case .repeatWarning: TripAnnouncement(text: SampleContent.pillarWarning, kind: .warning)
         case .describeSurroundings: TripAnnouncement(text: "Lamp post; Open area; Concrete floor; 10 floor building", kind: .info)
         case .describeLocation: TripAnnouncement(text: "Longman Road, next to restaurant Koko Bar, convenient store", kind: .info)
-        case .pauseTrip, .reportProblem, .callHelp: nil
+        case .openSettings, .goToDestination, .savedDestinations, .callHelp, .pauseTrip, .resumeTrip, .reportProblem: nil
         }
     }
 }
@@ -208,6 +264,61 @@ enum SampleContent {
                     category: .publicTransit, rating: 3.5, reviewCount: 64, recordedRouteCount: 1,
                     isSaved: false, isRecent: false, latitude: 33.7716, longitude: -84.3870),
     ]
+
+    static var savedPlaces: [SamplePlace] { places.filter(\.isSaved) }
+    static var recentPlaces: [SamplePlace] { places.filter(\.isRecent) }
+
+    /// Places whose name or address contains `query`, optionally limited to one category.
+    static func search(_ query: String, category: PlaceCategory?) -> [SamplePlace] {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty || category != nil else { return [] }
+        return places.filter { place in
+            let matchesQuery = trimmed.isEmpty
+                || place.name.localizedStandardContains(trimmed)
+                || place.address.localizedStandardContains(trimmed)
+                || initials(of: place.name).localizedStandardContains(trimmed)
+            let matchesCategory = category.map { place.category == $0 } ?? true
+            return matchesQuery && matchesCategory
+        }
+    }
+
+    /// "Clough Undergraduate Learning Commons" → "CULC", so short names find the building.
+    private static func initials(of name: String) -> String {
+        String(name.split(separator: " ").compactMap(\.first))
+    }
+
+    static let walkSteps: [SampleRouteStep] = [
+        SampleRouteStep(text: "Exit the building."),
+        SampleRouteStep(text: "Turn left."),
+        SampleRouteStep(text: "Walk 50 ft past one intersection."),
+        SampleRouteStep(text: "Wait for the bus; scan route number."),
+        SampleRouteStep(text: "Board the bus and exit at North Ave."),
+    ]
+
+    static func routes(to place: SamplePlace, mode: RoutePlanMode) -> [SampleRoute] {
+        switch mode {
+        case .recorded:
+            return (0..<max(place.recordedRouteCount, 1)).map { index in
+                SampleRoute(
+                    id: "\(place.id)-recorded-\(index)",
+                    title: index == 0 ? "Route with more stairs" : "Route with fewer crossings",
+                    minutes: 16 + index * 4,
+                    isRecorded: true,
+                    steps: walkSteps,
+                    tags: [index == 0 ? "More Stairs" : "Fewer Crossings", "Recorded Route"]
+                )
+            }
+        case .new:
+            return [
+                SampleRoute(id: "\(place.id)-fastest", title: "Fastest Route", minutes: 16, isRecorded: false,
+                            steps: walkSteps, tags: ["Fastest", "More Stairs"]),
+                SampleRoute(id: "\(place.id)-accessible", title: "Step-Free Route", minutes: 20, isRecorded: false,
+                            steps: walkSteps, tags: ["Longer", "Flat Road", "Recommended"]),
+                SampleRoute(id: "\(place.id)-longer", title: "Longer Route", minutes: 24, isRecorded: false,
+                            steps: walkSteps, tags: ["Longest", "Fewer Crossings"]),
+            ]
+        }
+    }
 
     static let activeVolunteers: [Volunteer] = [
         Volunteer(id: "shruthi", name: "Shruthi", availableUntil: "Until 4 PM", isOnline: true),

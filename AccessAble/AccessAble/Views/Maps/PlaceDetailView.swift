@@ -79,7 +79,7 @@ struct PlaceDetailView: View {
                     RoutePreview(details: details, origin: origin)
                         .padding(.top, 4)
                     VStack(spacing: 14) {
-                        Button("Start & Record New Route") {
+                        AgentButton("Start & Record New Route") {
                             Haptics.play(.success)
                             router.push(.trip(TripPlan(
                                 place: place, route: nil, isRecording: true, origin: origin,
@@ -90,16 +90,16 @@ struct PlaceDetailView: View {
                         .accessibilityHint("Starts walking and saves the route you take")
 
                         if place.recordedRouteCount > 0 {
-                            Button("Start Recorded Route") { chooseRoutes(.recorded) }
+                            AgentButton("Start Recorded Route") { chooseRoutes(.recorded) }
                                 .buttonStyle(.pill(.primary))
                         }
-                        Button("Start New Route") { chooseRoutes(.new, planned: details.plannedRoute) }
+                        AgentButton("Start New Route") { chooseRoutes(.new, planned: details.plannedRoute) }
                             .buttonStyle(.pill(.primary))
 
                         if let saved = savedPlace {
                             savedStatusButton(for: saved)
                         } else {
-                            Button("Save place") {
+                            AgentButton("Save place") {
                                 saveLabel = ""
                                 showsSaveAlert = true
                             }
@@ -107,7 +107,7 @@ struct PlaceDetailView: View {
                             .accessibilityHint("Saves this place with an optional label like Home or Class")
                         }
 
-                        Button("Back") { router.pop() }
+                        AgentButton("Back") { router.pop() }
                             .buttonStyle(.pill(.outline))
                     }
                     .padding(.top, 8)
@@ -125,7 +125,7 @@ struct PlaceDetailView: View {
         .task { await details.start() }
         .alert("Save place", isPresented: $showsSaveAlert) {
             TextField("Label, e.g. Home or Class", text: $saveLabel)
-            Button("Save") {
+            AgentButton("Save") {
                 let saved = app.savedPlacesStore.save(
                     destination: details.destination,
                     label: saveLabel,
@@ -139,7 +139,7 @@ struct PlaceDetailView: View {
         }
         .alert("Rename saved place", isPresented: $showsRenameAlert) {
             TextField("Label, e.g. Home or Class", text: $renameLabel)
-            Button("Save") {
+            AgentButton("Save") {
                 guard let saved = savedPlace else { return }
                 app.savedPlacesStore.rename(id: saved.id, to: renameLabel)
                 let updatedName = app.savedPlacesStore.savedPlace(id: saved.id)?.displayName ?? saved.displayName
@@ -261,7 +261,7 @@ struct RoutePreview: View {
         } else if let message = details.errorMessage {
             VStack(alignment: .leading, spacing: 10) {
                 Label(message, systemImage: "exclamationmark.triangle")
-                Button("Try again") { details.retry() }
+                AgentButton("Try again") { details.retry() }
                     .buttonStyle(.pill(.outline, size: .compact))
                     .accessibilityHint("Asks for the walking route again")
             }

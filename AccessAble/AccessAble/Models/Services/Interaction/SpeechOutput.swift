@@ -43,6 +43,9 @@ final class SpeechOutput: NSObject {
     // Speaks text and returns when finished, interrupted, or stop()
     // interrupting: cut off whatever is currently speaking for critical events
     func speak(_ text: String, rate: Float, interrupting: Bool, volume: Float = 1) async {
+        // The voice agent stops listening while the app talks, so it doesn't hear itself.
+        AudioSessionCoordinator.shared.speechStarted()
+        defer { AudioSessionCoordinator.shared.speechEnded() }
         if UIAccessibility.isVoiceOverRunning, UIApplication.shared.applicationState == .active {
             await announceWithVoiceOver(text, interrupting: interrupting)
         } else {
@@ -62,13 +65,10 @@ final class SpeechOutput: NSObject {
         if interrupting, synthesizer.isSpeaking {
             synthesizer.stopSpeaking(at: .immediate)
         }
-        // Outside calls, restore playback after dictation. During calls, LiveKit owns the session.
+        // Outside calls, restore playback after dictation (which switches the shared session to
+        // .record and would make speech silent). During calls, LiveKit owns the session.
         if !isInCall {
-            let session = AVAudioSession.sharedInstance()
-            try? session.setCategory(
-                .playback, mode: .voicePrompt, options: [.duckOthers, .interruptSpokenAudioAndMixWithOthers]
-            )
-            try? session.setActive(true)
+            AudioSessionCoordinator.shared.activateForPlayback()
         }
         let utterance = AVSpeechUtterance(string: text)
         utterance.volume = min(max(volume, 0), 1)
@@ -98,8 +98,7 @@ final class SpeechOutput: NSObject {
     private func utteranceEnded(_ id: ObjectIdentifier) {
         waiting.removeValue(forKey: id)?.resume()
         if waiting.isEmpty, !synthesizer.isSpeaking, !isInCall {
-            // De-active
-            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+            AudioSessionCoordinator.shared.deactivateAfterPlayback()
         }
     }
  

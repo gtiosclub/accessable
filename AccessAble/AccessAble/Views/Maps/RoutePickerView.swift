@@ -43,7 +43,7 @@ struct RoutePickerView: View {
                     case .new: walkingRoute
                     case .recorded: recordedRoute
                     }
-                    Button("Back") { router.pop() }
+                    AgentButton("Back") { router.pop() }
                         .buttonStyle(.plain)
                         .font(.subheadline)
                         .frame(maxWidth: .infinity, minHeight: AccessibilityMetrics.minimumTapTarget)
@@ -68,7 +68,7 @@ struct RoutePickerView: View {
             .accessibilityAddTraits(.isHeader)
         RoutePreview(details: details, origin: origin)
             .padding(.top, 4)
-        Button("Pick Route") {
+        AgentButton("Pick Route") {
             guard let planned = details.plannedRoute else { return }
             Haptics.play(.success)
             router.push(.trip(TripPlan(place: place, route: nil, isRecording: false, origin: origin, plannedRoute: planned)))
