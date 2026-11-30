@@ -56,6 +56,8 @@ final class ContinuousSpeechListener {
     private var endOfUtterance: Task<Void, Never>?
     private var resume: Task<Void, Never>?
     private var isHeldForSpeech = false
+    /// The microphone was shut for the app's speech and must be reopened when it ends.
+    private var isMicPausedForSpeech = false
     private var voiceOverHold: Task<Void, Never>?
     private var observers: [NSObjectProtocol] = []
 
@@ -81,6 +83,7 @@ final class ContinuousSpeechListener {
     func stop() {
         guard isRunning else { return }
         isRunning = false
+        isMicPausedForSpeech = false
         endRecognition()
         resume?.cancel()
         resume = nil
@@ -128,7 +131,8 @@ final class ContinuousSpeechListener {
 
     /// After a route change or interruption the engine stops and its tap's format is stale.
     private func restartAudio() {
-        guard isRunning else { return }
+        // While the app speaks the microphone is off on purpose; speech ending restarts it.
+        guard isRunning, !isMicPausedForSpeech, !AudioSessionCoordinator.shared.isInCall else { return }
         endRecognition()
         stopAudio()
         do {
@@ -231,11 +235,36 @@ final class ContinuousSpeechListener {
         guard isRunning else { return }
         if isSpeaking {
             isHeldForSpeech = true
+            resume?.cancel()
+            resume = nil
             endRecognition()
+            // During a call LiveKit owns the audio session; restarting the microphone would reset
+            // it and break the call, so then only recognition pauses, as before.
+            guard !AudioSessionCoordinator.shared.isInCall else { return }
+            // Shut the microphone so speech can play under `.playback`, which is far louder on
+            // the loudspeaker than `.playAndRecord`. Must happen before SpeechOutput switches
+            // the session, or the engine's configuration change would reopen the microphone.
+            isMicPausedForSpeech = true
+            stopAudio()
         } else {
             isHeldForSpeech = false
-            // Let the tail of the speech die away first.
-            resumeRecognition(after: .milliseconds(300))
+            resume?.cancel()
+            guard isMicPausedForSpeech else {
+                // Let the tail of the speech die away first.
+                resumeRecognition(after: .milliseconds(300))
+                return
+            }
+            // Let the tail of the speech die away first, then reopen the microphone.
+            resume = Task { [weak self] in
+                try? await Task.sleep(for: .milliseconds(300))
+                guard !Task.isCancelled, let self else { return }
+                resume = nil
+                // A call started meanwhile: reopening now would reset LiveKit's session. Stay
+                // shut; the next announcement after the call reopens the microphone.
+                guard !AudioSessionCoordinator.shared.isInCall else { return }
+                isMicPausedForSpeech = false
+                restartAudio()
+            }
         }
     }
 

@@ -195,6 +195,10 @@ struct CampusMap: View {
     @State private var position = MapCameraPosition.userLocation(followsHeading: true, fallback: campus)
     /// Degrees clockwise from north that the map is turned, so the arrow can be turned back to where the user faces.
     @State private var mapHeading: Double = 0
+    /// Ticks every second while the marker rests on MapKit's compass reading, so an old reading turns back
+    /// into a dot. Not a TimelineView: MapKit can render annotations off the main thread, where that view's
+    /// main-actor content closure traps under Swift 6.
+    @State private var clock = Date.now
 
     var body: some View {
         Map(position: $position, selection: $selectedPlace) {
@@ -242,6 +246,13 @@ struct CampusMap: View {
         }
         .onMapCameraChange(frequency: .continuous) { context in
             mapHeading = context.camera.heading
+        }
+        .task(id: facing == nil) {
+            guard facing == nil else { return }
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(1))
+                clock = .now
+            }
         }
         .ignoresSafeArea()
         // On the home screen VoiceOver can reach the map's places and the label; elsewhere it's one element.
@@ -292,13 +303,10 @@ struct CampusMap: View {
         if let facing {
             marker(facing: facing)
         } else {
-            TimelineView(.periodic(from: .now, by: 1)) { context in
-                let reading = heading.flatMap {
-                    Self.fallbackFacing(trueHeading: $0.trueHeading, magneticHeading: $0.magneticHeading,
-                                        accuracy: $0.headingAccuracy, timestamp: $0.timestamp, now: context.date)
-                }
-                marker(facing: reading)
-            }
+            marker(facing: heading.flatMap {
+                Self.fallbackFacing(trueHeading: $0.trueHeading, magneticHeading: $0.magneticHeading,
+                                    accuracy: $0.headingAccuracy, timestamp: $0.timestamp, now: clock)
+            })
         }
     }
 

@@ -9,7 +9,8 @@ import AVFoundation
 ///   the microphone off.
 /// - Push-to-talk dictation (`SpeechDictation`) takes the microphone over: the agent stops
 ///   listening until it ends.
-/// - While the app is speaking, the agent ignores the microphone so it doesn't hear itself.
+/// - While the app is speaking, the agent shuts the microphone so it doesn't hear itself, and
+///   speech plays under `.playback` at full media volume; listening resumes afterwards.
 @MainActor
 final class AudioSessionCoordinator {
     static let shared = AudioSessionCoordinator()
@@ -17,6 +18,13 @@ final class AudioSessionCoordinator {
     /// True while the voice agent holds the microphone open.
     private(set) var keepsMicrophoneOpen = false
     private(set) var isDictating = false
+    /// True while LiveKit owns the session for a call: nothing here may change it then, and the
+    /// voice agent stops listening (LiveKit has the microphone).
+    var isInCall = false {
+        didSet { if isInCall != oldValue { onCallChange?(isInCall) } }
+    }
+    /// The voice agent: called when a call starts or ends.
+    var onCallChange: ((Bool) -> Void)?
     private var speakingCount = 0
 
     var isSpeaking: Bool { speakingCount > 0 }
@@ -31,8 +39,12 @@ final class AudioSessionCoordinator {
     // MARK: - Playback (SpeechOutput, SteeringTones)
 
     func activateForPlayback() {
+        guard !isInCall else { return }
         let session = AVAudioSession.sharedInstance()
-        if keepsMicrophoneOpen {
+        // While the app speaks, the listener has shut its microphone (see `speechStarted`), so
+        // speech can use `.playback`: iOS plays the loudspeaker much quieter under
+        // `.playAndRecord`. Tones while nobody speaks keep the listening session.
+        if keepsMicrophoneOpen, !isSpeaking {
             setListeningCategory(on: session)
         } else {
             try? session.setCategory(
@@ -40,11 +52,12 @@ final class AudioSessionCoordinator {
             )
         }
         try? session.setActive(true)
+        routeToSpeakerIfNeeded(session)
     }
 
     /// Lets other apps' audio come back once speech is done, unless the microphone is in use.
     func deactivateAfterPlayback() {
-        guard !keepsMicrophoneOpen, !isDictating else { return }
+        guard !keepsMicrophoneOpen, !isDictating, !isInCall else { return }
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
 
@@ -62,16 +75,18 @@ final class AudioSessionCoordinator {
     // MARK: - Always-on listening (ContinuousSpeechListener)
 
     func beginListening() throws {
+        guard !isInCall else { throw CallOwnsAudioError() }
         let session = AVAudioSession.sharedInstance()
         setListeningCategory(on: session)
         try session.setActive(true)
+        routeToSpeakerIfNeeded(session)
         keepsMicrophoneOpen = true
     }
 
     func endListening() {
         guard keepsMicrophoneOpen else { return }
         keepsMicrophoneOpen = false
-        guard !isDictating, !isSpeaking else { return }
+        guard !isDictating, !isSpeaking, !isInCall else { return }
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
 
@@ -99,4 +114,17 @@ final class AudioSessionCoordinator {
         guard session.category != .playAndRecord || session.categoryOptions != options else { return }
         try? session.setCategory(.playAndRecord, mode: .default, options: options)
     }
+
+    /// `.playAndRecord` can still land on the quiet earpiece (the receiver) even with
+    /// `.defaultToSpeaker`, e.g. after a route change. Force the loudspeaker, which plays at the
+    /// louder speaker volume, but leave headphones, Bluetooth and CarPlay alone.
+    private func routeToSpeakerIfNeeded(_ session: AVAudioSession) {
+        guard session.category == .playAndRecord else { return }
+        let outputs = session.currentRoute.outputs.map(\.portType)
+        guard outputs.isEmpty || outputs.contains(.builtInReceiver) else { return }
+        try? session.overrideOutputAudioPort(.speaker)
+    }
 }
+
+/// Listening was asked for while a call owns the audio session.
+struct CallOwnsAudioError: Error {}
