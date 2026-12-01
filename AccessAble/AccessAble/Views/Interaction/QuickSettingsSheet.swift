@@ -54,7 +54,7 @@ struct QuickSettingsSheet: View {
             Label(title, systemImage: systemImage)
                 .font(.title3.weight(.semibold))
         }
-        .tint(Theme.cyan)
+        .tint(settingsToggleTint)
         .padding(16)
         .frame(minHeight: AccessibilityMetrics.minimumTapTarget)
         .background(Theme.panel, in: RoundedRectangle(cornerRadius: 18, style: .continuous))

@@ -212,28 +212,30 @@ struct SearchResultSpeechTests {
 @MainActor
 @Suite(.timeLimit(.minutes(1)))
 struct SearchResultSpeechIntegrationTests {
-    @Test func autocompleterResolvesCoordinatesForTopFiveMapKitResultsOnly() async {
+    /// Every result shown up to the cap gets a coordinate, so search can sort them nearest first.
+    @Test func autocompleterResolvesCoordinatesUpToTheCap() async {
         let mapKit = StubMapKitAutocompleter()
         let emptyDictionary = CampusNicknameDictionary(places: [])
         let autocompleter = DestinationAutocompleter(dictionary: emptyDictionary, mapKit: mapKit)
+        let cap = DestinationAutocompleter.maxResolvedResults
 
         var iterator = autocompleter.suggestions().makeAsyncIterator()
         autocompleter.update(query: "coffee")
 
-        let batch = (0..<7).map { SearchSuggestion(title: "Cafe \($0)", subtitle: "Atlanta") }
+        let batch = (0..<(cap + 2)).map { SearchSuggestion(title: "Cafe \($0)", subtitle: "Atlanta") }
         let coords = Dictionary(uniqueKeysWithValues: batch.map { ($0.id, origin) })
         mapKit.coordinatesByID = coords
         mapKit.onResults?(batch)
 
         let initial = try? await iterator.next()?.get()
-        #expect(initial?.count == 7)
+        #expect(initial?.count == cap + 2)
         #expect(initial?.allSatisfy { $0.coordinate == nil } == true)
 
         let enriched = try? await iterator.next()?.get()
-        #expect(enriched?.count == 7)
-        #expect(enriched?.prefix(5).allSatisfy { $0.coordinate == origin } == true)
-        #expect(enriched?.dropFirst(5).allSatisfy { $0.coordinate == nil } == true)
-        #expect(mapKit.coordinateLookups.count == 5)
+        #expect(enriched?.count == cap + 2)
+        #expect(enriched?.prefix(cap).allSatisfy { $0.coordinate == origin } == true)
+        #expect(enriched?.dropFirst(cap).allSatisfy { $0.coordinate == nil } == true)
+        #expect(mapKit.coordinateLookups.count == cap)
     }
 
     @Test func autocompleterSkipsCoordinateLookupsForReplacedResults() async {

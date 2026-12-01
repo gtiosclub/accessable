@@ -174,7 +174,8 @@ struct MicButton: View {
                 .font(.system(size: 26))
                 .foregroundStyle(isMuted ? Theme.textOffWhite : .black)
                 .frame(width: 38, height: 38)
-                .padding(4)
+                // 52 pt across, as tall as Search Destination
+                .padding(7)
                 .background(isMuted ? Theme.red : Theme.cyan, in: Circle())
                 .overlay(Circle().strokeBorder(isMuted ? Theme.red : Theme.cyan, lineWidth: 3))
                 .padding(3)

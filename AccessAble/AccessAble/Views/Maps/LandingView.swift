@@ -133,10 +133,10 @@ struct LandingView: View {
     }
 
     /// Figma "navigation": Settings on the left, Voice Commands (the ear) on the right. Quick
-    /// Settings sits beside Settings while it is turned on in Settings.
+    /// Settings sits 24pt below Settings while it is turned on in Settings.
     private var topBar: some View {
         HStack(alignment: .top) {
-            HStack(spacing: 12) {
+            VStack(spacing: 24) {
                 CircleIconButton(systemImage: "gearshape", label: "Settings") {
                     router.push(.settings)
                 }
@@ -183,6 +183,9 @@ struct CampusMap: View {
     /// Set on the home screen: tapping a place on the map shows "Category: Name" (Figma), and
     /// tapping that label opens the place.
     var onOpenPlace: ((Destination) -> Void)?
+    /// Set before a route is picked: once the route arrives the map frames all of it, with the destination,
+    /// instead of following the user. The location button still goes back to following.
+    var framesRoute = false
     @Environment(\.colorSchemeContrast) private var contrast
     @State private var selectedPlace: MapFeature?
 
@@ -244,6 +247,11 @@ struct CampusMap: View {
             MapCompass()
             // following stops when the user pans; this brings it back
             MapUserLocationButton()
+        }
+        .onChange(of: routeLine?.count, initial: true) {
+            guard framesRoute, let routeLine, !routeLine.isEmpty else { return }
+            let points = routeLine + (destination.map { [$0.coordinate.clCoordinate] } ?? [])
+            withAnimation { position = .rect(.fitting(points)) }
         }
         .onMapCameraChange(frequency: .continuous) { context in
             mapHeading = context.camera.heading
