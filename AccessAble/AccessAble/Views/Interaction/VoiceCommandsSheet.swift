@@ -4,7 +4,6 @@ import SwiftUI
 /// On the trip screen, `onTry` lets each command be tried by tapping it.
 struct VoiceCommandsSheet: View {
     var onTry: ((VoiceCommandHint) -> Void)?
-    var onSimulateBlockedRoute: (() -> Void)?
     /// Lists the report command; only where reporting is available.
     var listsReport = false
     @Environment(\.dismiss) private var dismiss
@@ -26,15 +25,6 @@ struct VoiceCommandsSheet: View {
 
                 ForEach(VoiceCommandHint.allCases.filter { listsReport || $0 != .reportProblem }) { command in
                     commandRow(command)
-                }
-
-                if let onSimulateBlockedRoute {
-                    Text("Preview")
-                        .font(.title3.weight(.semibold))
-                        .padding(.top, 8)
-                        .accessibilityAddTraits(.isHeader)
-                    Button("Show a blocked route alert", action: onSimulateBlockedRoute)
-                        .buttonStyle(.pill(.outline))
                 }
             }
             .foregroundStyle(.white)
@@ -70,6 +60,6 @@ struct VoiceCommandsSheet: View {
 
 #Preview {
     Color.black.sheet(isPresented: .constant(true)) {
-        VoiceCommandsSheet(onTry: { _ in }, onSimulateBlockedRoute: {})
+        VoiceCommandsSheet(onTry: { _ in })
     }
 }
