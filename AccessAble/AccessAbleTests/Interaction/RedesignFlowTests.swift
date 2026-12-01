@@ -201,13 +201,43 @@ struct TripSessionViewModelTests {
     }
 
     @Test
-    func pauseAndResumeToggleThePausedCard() {
+    func pauseAndBlockedRouteAreExclusive() {
         let session = TripSessionViewModel(plan: plan)
+        session.simulateBlockedRoute()
+        #expect(session.isRouteBlocked)
+
         session.pause()
         #expect(session.isPaused)
+        #expect(!session.isRouteBlocked)
 
         session.resume()
         #expect(!session.isPaused)
+    }
+
+    // Said aloud, not only shown: what happened and what to do next.
+    @Test(.timeLimit(.minutes(1)))
+    func aBlockedRouteIsSpokenWithWhatToDo() async {
+        let engine = SpokenBlockedRoute()
+        var services = AppServices.preview
+        services.announcements = engine
+        let session = TripSessionViewModel(plan: plan, services: services)
+        session.simulateBlockedRoute()
+
+        var said = engine.events.makeAsyncIterator()
+        let event = await said.next()
+        #expect(event?.text == "Route blocked. There's no way around it, so you'll need a new route. Tap Re-Route.")
+        #expect(event?.category == .hazard)
+        #expect(event?.haptic == .routeBlocked)
+    }
+
+    @Test
+    func rerouteClearsTheBlockWithoutScriptedDirections() {
+        let session = TripSessionViewModel(plan: plan, announcements: [])
+        session.simulateBlockedRoute()
+        session.reroute()
+        #expect(!session.isRouteBlocked)
+        // directions come only from TripManager; front end only has none
+        #expect(session.announcements.isEmpty)
     }
 }
 
@@ -523,4 +553,20 @@ private final class SlowLookupSearch: DestinationSearching {
         gate = nil
         if !isHandled { await withCheckedContinuation { handled = $0 } }
     }
+}
+
+/// Hands each submitted event to the test.
+private actor SpokenBlockedRoute: AnnouncementEngineProtocol {
+    nonisolated let events: AsyncStream<AnnouncementEvent>
+    private nonisolated let continuation: AsyncStream<AnnouncementEvent>.Continuation
+
+    init() { (events, continuation) = AsyncStream.makeStream() }
+
+    func submit(_ event: AnnouncementEvent) async { continuation.yield(event) }
+    nonisolated func deliveredEvents() -> AsyncStream<AnnouncementEvent> { AsyncStream { $0.finish() } }
+    func repeatLast() async {}
+    func pause() async {}
+    func resume() async {}
+    func updateProfile(_ profile: GuidanceProfile) async {}
+    func setInCall(_ inCall: Bool) async {}
 }

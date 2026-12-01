@@ -15,6 +15,8 @@ enum HapticID: String, Codable, CaseIterable, Sendable {
     case error
     /// Walking away from the route, off it, or past a turn.
     case wrongDirection
+    /// The path ahead is blocked with no way round (Route Blocked Ahead).
+    case routeBlocked
     /// A sign or street feature nearby.
     case feature
     /// A new route has loaded mid-trip (Trip Information Loaded).
@@ -26,7 +28,7 @@ enum HapticID: String, Codable, CaseIterable, Sendable {
         case .arrived, .routeReady: .success
         case .turnLeft, .turnRight: .light
         // Obstruction Ahead → Warning, however close the obstacle is.
-        case .obstacleNear, .obstacleNearer, .stop, .wrongDirection: .warning
+        case .obstacleNear, .obstacleNearer, .stop, .wrongDirection, .routeBlocked: .warning
         case .feature: .medium
         default: nil
         }
@@ -61,6 +63,7 @@ enum HapticID: String, Codable, CaseIterable, Sendable {
         case .attention: "Attention"
         case .error: "Error"
         case .wrongDirection: "Wrong direction"
+        case .routeBlocked: "Route blocked"
         case .feature: "Nearby feature"
         case .routeReady: "New route"
         }
@@ -74,7 +77,7 @@ enum HapticID: String, Codable, CaseIterable, Sendable {
         case .arrived, .routeReady: "The system success tap: two quick taps, the second stronger"
         case .attention: "One sharp tap"
         case .error: "Three dull buzzes getting weaker"
-        case .obstacleNear, .obstacleNearer, .stop, .wrongDirection:
+        case .obstacleNear, .obstacleNearer, .stop, .wrongDirection, .routeBlocked:
             "The system warning tap: two quick taps, the second weaker"
         case .feature: "One medium tap"
         }

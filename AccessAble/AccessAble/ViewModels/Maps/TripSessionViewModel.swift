@@ -13,8 +13,9 @@ struct OpenReportQuestion: Equatable, Sendable {
 /// Owner: Maps (2.x) + Interaction (3.x). State for the redesigned trip screen.
 ///
 /// With services (the app), it walks a real trip: a Valhalla route from where the user is to
-/// the chosen place (through `TripViewModel`), turn-by-turn from `TripManager`, and obstacle
-/// warnings from the camera pipeline. Every bar on screen is something the announcement engine
+/// the chosen place (through `TripViewModel`), turn-by-turn from `TripManager`, obstacle
+/// warnings from the camera pipeline, and the Route Blocked Ahead page when the path stays
+/// blocked with no way round. Every bar on screen is something the announcement engine
 /// delivered, so what is shown is what was said.
 ///
 /// Without services (tests, previews) it is front end only: announcements are whatever is
@@ -26,6 +27,7 @@ final class TripSessionViewModel {
     private(set) var announcements: [TripAnnouncement]
     var isMicMuted = true
     private(set) var isPaused = false
+    private(set) var isRouteBlocked = false
     var showsMap = false
 
     /// How many announcements stay on screen; older ones scroll off.
@@ -69,6 +71,7 @@ final class TripSessionViewModel {
     @ObservationIgnored private let recentPlaces: RecentPlacesStore?
     @ObservationIgnored private let warningLifetime: Duration
     @ObservationIgnored private let infoLifetime: Duration
+    @ObservationIgnored private var blockDetector = RouteBlockDetector()
     @ObservationIgnored private var hasSetDestination = false
     @ObservationIgnored private var hasRecordedRecent = false
     @ObservationIgnored private var conversation = AskAIConversation()
@@ -226,6 +229,7 @@ final class TripSessionViewModel {
             group.addTask { await directions.start() }
             group.addTask { await self.startWhenRouteIsReady() }
             group.addTask { await self.showAnnouncements(from: services.announcements) }
+            group.addTask { await self.watchForBlockedPath(services.scene) }
             group.addTask {
                 for await question in services.trip.reportQuestions() {
                     await self.askAbout(question)
@@ -293,6 +297,23 @@ final class TripSessionViewModel {
             if event.category == .hazard { lastWarning = event.text }
             lastSaid = event.text
             add(TripAnnouncement(text: event.text, kind: event.category == .hazard ? .warning : .info))
+        }
+    }
+
+    private func watchForBlockedPath(_ scene: any SceneObservationProviding) async {
+        // The path assessment comes from the camera pipeline's occupancy map; the sample
+        // scene (Simulator, previews) has none.
+        guard let analyzer = scene as? ARSceneAnalyzer else { return }
+        for await observation in analyzer.observations() {
+            let time = observation.timestamp.timeIntervalSinceReferenceDate
+            guard !isPaused, !isRouteBlocked else {
+                blockDetector.dismiss(at: time)
+                continue
+            }
+            if blockDetector.update(analyzer.perception.diagnostics.path, at: time) {
+                isRouteBlocked = true
+                await sayRouteBlocked()
+            }
         }
     }
 
@@ -876,21 +897,54 @@ final class TripSessionViewModel {
         await say(reply, category: .ambient)
     }
 
-    // MARK: - Pause, exit
+    // MARK: - Pause, blocked route, exit
 
     func pause() {
+        answerBlockedRoute()
         isPaused = true
         Task { await directions?.togglePauseIfActive() }
     }
 
     func resume() {
+        answerBlockedRoute()
         isPaused = false
         Task { await directions?.resumeIfPaused() }
+    }
+
+    func simulateBlockedRoute() {
+        isPaused = false
+        isRouteBlocked = true
+        // Said with its warning haptic, like a real block, so it can be felt when testing.
+        guard services != nil else { return }
+        Task { await sayRouteBlocked() }
+    }
+
+    /// Says what happened and what to do: the camera found no way past, so the way on is a new
+    /// route. The card's Re-Route button is the next step, and there is no voice command for it.
+    static let routeBlockedMessage = "Route blocked. There's no way around it, so you'll need a new route. Tap Re-Route."
+
+    private func sayRouteBlocked() async {
+        await say(Self.routeBlockedMessage, category: .hazard, haptic: .routeBlocked)
+    }
+
+    /// Asks `TripManager` for a new route from where the user is now ("find another way" on
+    /// Route Blocked Ahead). It says what happens, so the bars show only real cues. The route
+    /// service doesn't know about the obstacle, so the new route is the best one from here,
+    /// not one that avoids it.
+    func reroute() {
+        answerBlockedRoute()
+        guard let services else { return }
+        Task { await services.trip.reroute() }
     }
 
     /// Ends the trip for good (Exit Trip).
     func exit() {
         Task { await directions?.endTrip() }
+    }
+
+    private func answerBlockedRoute() {
+        if isRouteBlocked { blockDetector.dismiss(at: Date.now.timeIntervalSinceReferenceDate) }
+        isRouteBlocked = false
     }
 }
 
