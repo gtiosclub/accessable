@@ -131,4 +131,36 @@ struct PathClearanceTests {
         #expect(planPath(map: seen, heading: heading()).clearDirection == .ahead)
         #expect(planPath(map: seen, heading: heading(yawDegrees: 90)).blockedDistance != nil)
     }
+
+    // MARK: Keeping to the route's side
+
+    /// A pole dead ahead with open, seen floor either side: both ways round work.
+    private var poleAhead: LocalOccupancyMap { map(seeing: box(z: -1.5, x: -0.15 ... 0.15), floorTo: -3) }
+
+    @Test("a pole dead ahead is passed on the side of Maps' next turn")
+    func poleOnTheRouteSide() throws {
+        let left = planPath(map: poleAhead, heading: heading(), preferredSide: .left)
+        #expect(left.clearDirection == .left)
+        #expect(try #require(left.sidestep) < 0)
+        #expect(planPath(map: poleAhead, heading: heading(), preferredSide: .right).clearDirection == .right)
+    }
+
+    @Test("the route's side is not taken when something is coming from it")
+    func routeSideWithTrafficFromIt() {
+        let plan = planPath(map: poleAhead, heading: heading(), preferredSide: .left, avoiding: [.left])
+        #expect(plan.clearDirection == .right)
+    }
+
+    @Test("the route's side is not taken when it is blocked")
+    func routeSideBlocked() {
+        // A chair right of centre: only the left is open, whatever the route says.
+        let chair = map(seeing: box(z: -1.5, x: -0.1 ... 0.4) + box(z: -1.5, x: 0.4 ... 1.6), floorTo: -1.5)
+        #expect(planPath(map: chair, heading: heading(), preferredSide: .right).clearDirection == .left)
+    }
+
+    @Test("a side with something coming is still offered when it is the only way round")
+    func onlyWayRound() {
+        let chair = map(seeing: box(z: -1.5, x: -0.1 ... 0.4) + box(z: -1.5, x: 0.4 ... 1.6), floorTo: -1.5)
+        #expect(planPath(map: chair, heading: heading(), avoiding: [.left]).clearDirection == .left)
+    }
 }

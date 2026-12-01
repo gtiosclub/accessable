@@ -16,6 +16,9 @@ struct TripCameraCoordinator: Sendable {
     var announcements: (any AnnouncementSink)?
     /// Whether Settings → Phone Aiming Help is on; nil skips the AR-5 hold-up prompt.
     var phoneAimingHelp: (@Sendable () -> Bool)?
+    /// Told the side of the next turn while the trip is walked and it is near, nil otherwise, so
+    /// obstacle advice keeps the user on that side (see `RuntimeSettings.routeSide`).
+    var routeSide: (@Sendable (TurnSide?) -> Void)?
     /// Wall clock for the hold-up prompt cooldown; tests inject a `ManualDate`.
     var now: @Sendable () -> Date = { .now }
 
@@ -53,11 +56,27 @@ struct TripCameraCoordinator: Sendable {
             }
             // the next trip may start somewhere else
             if state.phase == .planning || state.phase == .arrived { canGeoTrack = nil }
+            routeSide?(Self.routeSide(of: state))
             await promptToAim(state, coach: &coach, geo: geoWatch?.latest)
         }
+        routeSide?(nil)
         geoWatch?.task.cancel()
         if holdsRecovery { recovery?.release() }
         if let geoTracking = held { await camera.stop(geoTracking: geoTracking) }
+    }
+
+    /// The side of the next turn, when the trip is being walked on route and the turn is within
+    /// the distance its "prepare" cue is said at. Crossings, stairs and U-turns have no side to
+    /// keep to.
+    static func routeSide(of state: TripState) -> TurnSide? {
+        guard state.phase == .active, !state.isOffRoute, let maneuver = state.nextManeuver,
+              let distance = state.distanceToNextManeuver, distance <= RouteProgressTracker.prepareDistance
+        else { return nil }
+        switch maneuver.kind {
+        case .turnLeft, .slightLeft: return .left
+        case .turnRight, .slightRight: return .right
+        default: return nil
+        }
     }
 
     /// Whether the recovery was held, so it is released with the camera.

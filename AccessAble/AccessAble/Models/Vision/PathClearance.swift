@@ -93,10 +93,17 @@ struct PathAssessment: Equatable, Sendable {
 ///   - map: The accumulated occupancy map.
 ///   - heading: The user's level heading: origin at the camera, `forward` along the
 ///     ground, `right` level (a flattened `WalkingCorridor`). Its width is the corridor.
+///   - preferredSide: The side Maps' next turn is on. A way round on that side is taken
+///     over a slightly better one on the other, so the user is already on the right side
+///     of the path when the turn comes.
+///   - avoiding: Sides something is approaching from. A way round on those sides is only
+///     offered when there is no other.
 func planPath(
     map: LocalOccupancyMap,
     heading: WalkingCorridor,
-    tuning: PathClearanceTuning = .default
+    tuning: PathClearanceTuning = .default,
+    preferredSide: TurnSide? = nil,
+    avoiding: Set<TurnSide> = []
 ) -> PathAssessment {
     let origin = SIMD2(heading.origin.x, heading.origin.z)
     let forward = simd_normalize(SIMD2(heading.forward.x, heading.forward.z))
@@ -117,22 +124,44 @@ func planPath(
         return PathAssessment(clearDirection: .ahead, sidestep: 0, blockedDistance: blockedDistance)
     }
 
-    // Sidesteps, nearest the centre line first so ties go to the smallest step.
-    var best: (offset: Float, run: Float)?
+    // Sidesteps, nearest the centre line first so ties go to the smallest step. The best
+    // on each side is kept, so the route's side can win over a slightly better other one.
+    var bestLeft: (offset: Float, run: Float)?
+    var bestRight: (offset: Float, run: Float)?
     var offset = tuning.sidestepSpacing
     while offset <= tuning.maximumSidestep + 1e-4 {
         for signed in [-offset, offset] {
             let reading = lane(offset: signed, forward: forward, right: right, evidenceTo: blockedDistance)
-            if reading.freeRun >= straight + tuning.minimumGain, reading.freeRun >= tuning.minimumFreeRun,
-               reading.knownFreeFraction >= tuning.minimumKnownFree, reading.freeRun > (best?.run ?? 0) {
-                best = (signed, reading.freeRun)
+            guard reading.freeRun >= straight + tuning.minimumGain, reading.freeRun >= tuning.minimumFreeRun,
+                  reading.knownFreeFraction >= tuning.minimumKnownFree else { continue }
+            if signed < 0 {
+                if reading.freeRun > (bestLeft?.run ?? 0) { bestLeft = (signed, reading.freeRun) }
+            } else if reading.freeRun > (bestRight?.run ?? 0) {
+                bestRight = (signed, reading.freeRun)
             }
         }
         // A long enough run close by beats a slightly longer one further out.
-        if let best, best.run >= tuning.lookAhead { break }
+        if (bestLeft?.run ?? 0) >= tuning.lookAhead, (bestRight?.run ?? 0) >= tuning.lookAhead { break }
         offset += tuning.sidestepSpacing
     }
-    if let best {
+    func side(_ side: TurnSide) -> (offset: Float, run: Float)? { side == .left ? bestLeft : bestRight }
+    let usable = [TurnSide.left, .right].filter { side($0) != nil }
+    let safe = usable.filter { !avoiding.contains($0) }
+    let pool = safe.isEmpty ? usable : safe
+    let chosen: TurnSide? = if let preferredSide, pool.contains(preferredSide) {
+        preferredSide
+    } else {
+        // The nearer of two long enough runs, else the longer: as before the preference.
+        pool.min { a, b in
+            let (ra, rb) = (side(a)!, side(b)!)
+            let (la, lb) = (ra.run >= tuning.lookAhead, rb.run >= tuning.lookAhead)
+            if la && lb { return abs(ra.offset) < abs(rb.offset) }
+            if la != lb { return la }
+            if ra.run != rb.run { return ra.run > rb.run }
+            return abs(ra.offset) < abs(rb.offset)
+        }
+    }
+    if let chosen, let best = side(chosen) {
         return PathAssessment(
             clearDirection: best.offset < 0 ? .left : .right,
             sidestep: best.offset,
@@ -145,7 +174,7 @@ func planPath(
     // that is how it gets seen — but a direction already known to be open is preferred.
     var blocked = PathAssessment.blocked
     blocked.blockedDistance = blockedDistance
-    var bestTurn: (degrees: Float, known: Float)?
+    var turns: [(side: TurnSide, known: Float)] = []
     for degrees in tuning.turnAngles {
         let radians = degrees * .pi / 180
         // Positive degrees turn right: rotate forward towards right.
@@ -153,11 +182,16 @@ func planPath(
         let turnedRight = right * cos(radians) - forward * sin(radians)
         let reading = lane(offset: 0, forward: turnedForward, right: turnedRight, evidenceTo: tuning.minimumTurnRun)
         guard reading.freeRun >= tuning.minimumTurnRun else { continue }
-        if reading.knownFreeFraction > (bestTurn?.known ?? -1) {
-            bestTurn = (degrees, reading.knownFreeFraction)
-        }
+        turns.append((degrees < 0 ? .left : .right, reading.knownFreeFraction))
     }
-    if let bestTurn { blocked.turn = bestTurn.degrees < 0 ? .left : .right }
+    let safeTurns = turns.filter { !avoiding.contains($0.side) }
+    let turnPool = safeTurns.isEmpty ? turns : safeTurns
+    if let preferredSide, turnPool.contains(where: { $0.side == preferredSide }) {
+        blocked.turn = preferredSide
+    } else if let best = turnPool.max(by: { $0.known < $1.known }) {
+        // max keeps the first of equals, so ties go to the nearest angle as before.
+        blocked.turn = turnPool.first { $0.known == best.known }?.side
+    }
     return blocked
 }
 

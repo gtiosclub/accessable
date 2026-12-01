@@ -78,6 +78,7 @@ final class RuntimeSettings: Sendable {
     private struct State: Sendable {
         var phoneAimingHelp = true
         var usesMetricUnits = true
+        var routeSide: TurnSide?
     }
     
     private let state = Mutex(State())
@@ -90,5 +91,13 @@ final class RuntimeSettings: Sendable {
     var usesMetricUnits: Bool {
         get { state.withLock { $0.usesMetricUnits } }
         set { state.withLock { $0.usesMetricUnits = newValue } }
+    }
+
+    /// The side of Maps' next turn while a trip is walked and the turn is near; nil otherwise.
+    /// The camera goes round obstacles on this side when it is free, so the user is already
+    /// on the side they need for the turn. Set by `TripCameraCoordinator`.
+    var routeSide: TurnSide? {
+        get { state.withLock { $0.routeSide } }
+        set { state.withLock { $0.routeSide = newValue } }
     }
 }

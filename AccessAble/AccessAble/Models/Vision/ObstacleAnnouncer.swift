@@ -208,6 +208,11 @@ struct ObstacleAnnouncer: Sendable {
     /// The debounced advice as of the last frame, phrased with that frame's detail when the
     /// two agree.
     private var advicePath: PathAssessment?
+    /// The way round the subject worked out from the detections, for when the plan has no
+    /// answer. Kept for the episode while it stays open, so it doesn't flip with the box.
+    private var passSide: TurnSide?
+    /// How far beside the subject, past it, another detection makes that side not open.
+    var passClearance: Double = 1.5
 
     /// What the path warning currently is, nil when the path is clear. Updated every frame.
     private(set) var currentWarning: PathWarning?
@@ -238,6 +243,9 @@ struct ObstacleAnnouncer: Sendable {
     ///   - isUserMoving: False while the user stands still; a "Stop" they already heard is
     ///     not repeated to someone who has stopped.
     ///   - now: Wall-clock time, used for the events' `createdAt` and `expiresAt`.
+    ///   - routeSide: The side of Maps' next turn, when one is coming up. Going round on that
+    ///     side is preferred when it is open.
+    ///   - avoiding: Sides something is approaching from; not sent that way.
     mutating func announcements(
         for objects: [ObstacleAlertInput],
         hazards: [ElevationHazard],
@@ -246,12 +254,14 @@ struct ObstacleAnnouncer: Sendable {
         at time: TimeInterval,
         isUserMoving: Bool = true,
         now: Date = .now,
-        usesMetricUnits: Bool = true
+        usesMetricUnits: Bool = true,
+        routeSide: TurnSide? = nil,
+        avoiding: Set<TurnSide> = []
     ) -> [AnnouncementEvent] {
         var events: [AnnouncementEvent] = []
         if let event = pathAnnouncement(
             for: objects, path: assessment, blockedAhead: blockedAhead, at: time, isUserMoving: isUserMoving, now: now,
-                usesMetricUnits: usesMetricUnits
+            usesMetricUnits: usesMetricUnits, routeSide: routeSide, avoiding: avoiding
         ) {
             events.append(event)
         }
@@ -277,10 +287,10 @@ struct ObstacleAnnouncer: Sendable {
                 name: subject.label.prefix(1).uppercased() + subject.label.dropFirst(),
                 distance: path.lastDistance.map(Double.init),
                 isStop: isStop,
-                advice: SpokenPhrasing.advice(for: advicePath, bearing: subject.bearing, critical: isStop)
+                advice: SpokenPhrasing.advice(for: advicePath, bearing: subject.bearing, critical: isStop, passSide: .judged(passSide))
                     .map { $0.trimmingCharacters(in: CharacterSet(charactersIn: ".")) },
                 trackID: subject.trackID,
-                side: side(of: advicePath),
+                side: side(of: advicePath) ?? spokenPassSide,
                 offset: advicePath?.clearDirection == .blocked ? nil : advicePath?.sidestep
             ))
         }
@@ -305,6 +315,52 @@ struct ObstacleAnnouncer: Sendable {
         }
     }
 
+    /// The pass side when it is what the advice says: no plan, or a plan with nothing better.
+    private var spokenPassSide: TurnSide? {
+        guard let passSide else { return nil }
+        switch advicePath?.clearDirection {
+        case nil: return passSide
+        case .ahead:
+            if advicePath?.isNarrow == true { return nil }
+            if let sidestep = advicePath?.sidestep, abs(sidestep) >= 0.15 { return nil }
+            return passSide
+        case .left, .right, .blocked: return nil
+        }
+    }
+
+    /// Which way round `subject` to go, from what the camera sees beside it.
+    ///
+    /// Something to one side is passed on the other. Something dead ahead is passed on Maps'
+    /// side when that is open, then on the side the box covers less. A side is not open when
+    /// something is approaching from it, or another detection stands there within
+    /// `passClearance` past the subject. nil when neither side is.
+    static func passSide(
+        of subject: Detection, among others: [Detection], routeSide: TurnSide?,
+        avoiding: Set<TurnSide>, previous: TurnSide?, clearance: Double = 1.5
+    ) -> TurnSide? {
+        // The map's unnamed blockage has no box: nothing to say which side it covers.
+        guard subject.boundingBox != .zero else { return nil }
+        let degrees = subject.bearing?.degrees ?? 0
+        let reach = (subject.cautiousDistance ?? subject.distance ?? 3) + clearance
+        func isOpen(_ side: TurnSide) -> Bool {
+            guard !avoiding.contains(side) else { return false }
+            return !others.contains { other in
+                guard other.id != subject.id, let distance = other.cautiousDistance ?? other.distance,
+                      distance <= reach, let bearing = other.bearing?.degrees else { return false }
+                // Beside the line of travel on that side, not far off to it.
+                return side == .left ? (-60 ... -5).contains(bearing) : (5 ... 60).contains(bearing)
+            }
+        }
+        switch subject.bearing?.side {
+        case .slightlyRight, .right: return isOpen(.left) ? .left : nil
+        case .slightlyLeft, .left: return isOpen(.right) ? .right : nil
+        default: break
+        }
+        let covers: TurnSide = degrees <= 0 ? .right : .left
+        let order = [routeSide, previous, covers, covers == .left ? .right : .left].compactMap { $0 }
+        return order.first(where: isOpen)
+    }
+
     /// A drop-off keeps at least the default warning distance, whatever the user chose.
     private func hazardBands(for type: ElevationHazardType) -> [Float] {
         type == .dropOff && (bands.first ?? 0) < (thresholds.first ?? 0) ? thresholds : bands
@@ -319,7 +375,9 @@ struct ObstacleAnnouncer: Sendable {
         at time: TimeInterval,
         isUserMoving: Bool,
         now: Date,
-        usesMetricUnits: Bool
+        usesMetricUnits: Bool,
+        routeSide: TurnSide?,
+        avoiding: Set<TurnSide>
     ) -> AnnouncementEvent? {
         let bands = self.bands
         let stopDistance = Double(bands.last ?? 0)
@@ -370,7 +428,15 @@ struct ObstacleAnnouncer: Sendable {
             nil
         }
 
+        if path.band != nil, let subject {
+            passSide = Self.passSide(
+                of: subject, among: objects.map(\.detection), routeSide: routeSide,
+                avoiding: avoiding, previous: passSide, clearance: passClearance
+            )
+        }
+
         guard let band = path.band else {
+            passSide = nil
             // The corridor is clear. Say so once if the user was warned or told which way to
             // go, then start over.
             guard path.announcedBand != nil else { return nil }
@@ -440,10 +506,10 @@ struct ObstacleAnnouncer: Sendable {
         guard admit(priority, at: time) else { return nil }
         // Only a fresh warning can go quiet; a nearer band or new advice within one is news,
         // and so is anything that says which way to go.
-        let hasAdvice = SpokenPhrasing.advice(for: advicePath, bearing: subject.bearing, critical: false) != nil
+        let hasAdvice = SpokenPhrasing.advice(for: advicePath, bearing: subject.bearing, critical: false, passSide: .judged(passSide)) != nil
         let hapticOnly = path.announcedBand == nil && band < stopBand && !hasAdvice
             && subject.label == lastWarnedLabel && time - lastWarnedAt < quietRepeatWindow
-        path.spoke(band: band, direction: direction, isStop: band == stopBand, directed: !hapticOnly && side(of: advicePath) != nil, at: time)
+        path.spoke(band: band, direction: direction, isStop: band == stopBand, directed: !hapticOnly && (side(of: advicePath) ?? spokenPassSide) != nil, at: time)
         if !hapticOnly {
             lastWarnedLabel = subject.label
             lastWarnedAt = time
@@ -451,7 +517,9 @@ struct ObstacleAnnouncer: Sendable {
         return AnnouncementEvent(
             category: .hazard,
             priority: priority,
-            text: SpokenPhrasing.guidance(for: subject, priority: priority, path: advicePath, usesMetricUnits: usesMetricUnits),
+            text: SpokenPhrasing.guidance(
+                for: subject, priority: priority, path: advicePath, passSide: .judged(passSide), usesMetricUnits: usesMetricUnits
+            ),
             haptic: haptic,
             distance: subject.distance,
             bearing: subject.bearing,

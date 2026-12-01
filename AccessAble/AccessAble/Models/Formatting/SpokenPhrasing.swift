@@ -146,12 +146,18 @@ enum SpokenPhrasing {
     /// Short on purpose: a warning is heard while walking, and the band already says how
     /// close. The place is always "ahead" because the thing is in the corridor; the side
     /// says which part of the corridor it occupies.
-    static func guidance(for detection: Detection, priority: AnnouncementPriority, path: PathAssessment?, usesMetricUnits: Bool = true) -> String {
+    ///
+    /// `passSide` is the way round worked out from what the camera sees when the path plan
+    /// has no answer (see `advice`).
+    static func guidance(
+        for detection: Detection, priority: AnnouncementPriority, path: PathAssessment?,
+        passSide: PassSide = .unjudged, usesMetricUnits: Bool = true
+    ) -> String {
         let name = detection.label.prefix(1).uppercased() + detection.label.dropFirst()
         let place = placeInPath(detection.bearing)
         var sentences: [String] = []
         if priority == .critical {
-            let advice = advice(for: path, bearing: detection.bearing, critical: true)
+            let advice = advice(for: path, bearing: detection.bearing, critical: true, passSide: passSide)
             return advice.map { "Stop. \($0)" } ?? "Stop. \(name) \(place)."
         } else if priority == .normal, let distance = detection.distance {
             sentences.append("\(name) \(place), \(hedgedDistance(distance, accuracy: detection.distanceAccuracy, usesMetricUnits: usesMetricUnits)).")
@@ -160,7 +166,7 @@ enum SpokenPhrasing {
         }
         // Every band says which way round when it can: the first warning is the one that
         // leaves time to step aside.
-        if let advice = advice(for: path, bearing: detection.bearing, critical: false) {
+        if let advice = advice(for: path, bearing: detection.bearing, critical: false, passSide: passSide) {
             sentences.append(advice)
         }
         return sentences.joined(separator: " ")
@@ -203,12 +209,22 @@ enum SpokenPhrasing {
     /// turn means nothing passable is in view and that side has more room. It says "to get
     /// round it" so it can't be taken for a route turn from Maps ("Turn left onto…").
     ///
-    /// Without a path plan (no LiDAR, or the map hasn't seen enough yet) the object's own side
-    /// still says which way is freer: something on the right means keep left. Straight ahead
-    /// with no plan says nothing, since either side could be the wrong one.
+    /// Without a path plan (no LiDAR, or the map hasn't seen enough yet), or when the plan sees
+    /// the corridor open past it, `passSide` says which way round: worked out by
+    /// `ObstacleAnnouncer` from what else the camera sees, Maps' next turn and anything
+    /// approaching. Something on the right means keep left; something dead ahead goes round
+    /// on the route's side when that side is free; `.judged(nil)` means neither side is open,
+    /// and nothing is said. Unjudged, the object's own side is used, and something dead
+    /// ahead gets no advice.
     /// nil when there is nothing to add.
-    static func advice(for path: PathAssessment?, bearing: RelativeBearing?, critical: Bool) -> String? {
-        guard let path else { return awayFrom(bearing) }
+    static func advice(
+        for path: PathAssessment?, bearing: RelativeBearing?, critical: Bool, passSide: PassSide = .unjudged
+    ) -> String? {
+        let seen = switch passSide {
+        case .unjudged: awayFrom(bearing)
+        case .judged(let side): side.map(keep)
+        }
+        guard let path else { return seen }
         switch path.clearDirection {
         case .left, .right:
             return sidestep(path.sidestep, ahead: path.blockedDistance, side: path.clearDirection == .left ? "left" : "right")
@@ -220,9 +236,19 @@ enum SpokenPhrasing {
             if let sidestep = path.sidestep, abs(sidestep) >= 0.15 {
                 return sidestep < 0 ? "Keep left." : "Keep right."
             }
-            return awayFrom(bearing)
+            return seen
         }
     }
+
+    /// The way round an obstacle, as the camera judged it.
+    enum PassSide: Equatable, Sendable {
+        /// Not worked out: the obstacle's own side decides.
+        case unjudged
+        /// Worked out; nil when neither side is open.
+        case judged(TurnSide?)
+    }
+
+    static func keep(_ side: TurnSide) -> String { side == .left ? "Keep left." : "Keep right." }
 
     /// "Keep left." for something on the right, and the other way round; nil when it is
     /// straight ahead or the side isn't known.

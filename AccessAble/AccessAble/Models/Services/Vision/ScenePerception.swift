@@ -109,6 +109,9 @@ final class ScenePerception: Sendable {
     private let navigation = Mutex<NavigationGuide?>(nil)
     /// When the announcer last spoke about the path, so navigation cues keep out of its way.
     private let lastPathAnnouncement = Mutex<TimeInterval>(-.infinity)
+    /// Sides something was approaching from last frame, for the path plan, which runs before
+    /// this frame's are known.
+    private let approachingSides = Mutex<Set<TurnSide>>([])
     /// Doors and windows from the classified mesh (T36), refreshed every few frames.
     private let structures = Mutex<[StructuralFeature]>([])
     private let structureFrameCount = Mutex(0)
@@ -169,6 +172,7 @@ final class ScenePerception: Sendable {
         pendingNavigationQuery.withLock { $0 = nil }
         occupancy.withLock { $0.reset() }
         lastPathAnnouncement.withLock { $0 = -.infinity }
+        approachingSides.withLock { $0 = [] }
         cameraQualityState.withLock { $0 = CameraQualityState() }
         structures.withLock { $0 = [] }
         structureFrameCount.withLock { $0 = 0 }
@@ -346,7 +350,11 @@ final class ScenePerception: Sendable {
             // The map remembers what has been seen; the plan reads the map, not the frame.
             let plan = occupancy.withLock { map in
                 map.integrate(points: cloud, floor: floor.plane, cameraPosition: corridor.origin, floorIsMeasured: floor.isMeasured)
-                return planPath(map: map, heading: heading, tuning: clearanceTuning)
+                // Moving things are only known later in the frame, so last frame's stand in.
+                return planPath(
+                    map: map, heading: heading, tuning: clearanceTuning,
+                    preferredSide: runtimeSettings.routeSide, avoiding: approachingSides.withLock { $0 }
+                )
             }
             path = plan
             blockedAhead = BlockedAhead(distance: plan.blockedDistance)
@@ -456,6 +464,19 @@ final class ScenePerception: Sendable {
             return history.motion?.velocity ?? .zero
         }
         let isUserMoving = simd_length(SIMD2(userVelocity.x, userVelocity.z)) >= walkingSpeed
+        let motions = motion.withLock { $0.update(detections, at: frame.timestamp) }
+        let threats = approachThreats(
+            detections: detections, motions: motions,
+            userVelocity: userVelocity, corridor: heading
+        )
+        // Not sent round an obstacle towards something coming from that side.
+        let approaching = Set(threats.compactMap { threat -> TurnSide? in
+            switch threat.bearing.side {
+            case .slightlyLeft, .left: .left
+            case .slightlyRight, .right: .right
+            case .ahead, .behind: nil
+            }
+        })
         var announcements = announcer.withLock {
             // Band indices mean different distances under a new filter, so start over.
             if filterChanged { $0 = ObstacleAnnouncer() }
@@ -468,7 +489,9 @@ final class ScenePerception: Sendable {
                 at: frame.timestamp,
                 isUserMoving: isUserMoving,
                 now: .now,
-                usesMetricUnits: runtimeSettings.usesMetricUnits
+                usesMetricUnits: runtimeSettings.usesMetricUnits,
+                routeSide: runtimeSettings.routeSide,
+                avoiding: approaching
             )
             diagnostics.warning = $0.currentWarning
             // Not while reading or describing: the user isn't walking a route, and Describe
@@ -478,12 +501,8 @@ final class ScenePerception: Sendable {
             }
             return events
         }
-        let motions = motion.withLock { $0.update(detections, at: frame.timestamp) }
-        let threats = approachThreats(
-            detections: detections, motions: motions,
-            userVelocity: userVelocity, corridor: heading
-        )
         diagnostics.approaching = threats
+        approachingSides.withLock { $0 = approaching }
         if mode.watchesStreet {
             announcements += approach.withLock {
                 $0.alertFilter = filter

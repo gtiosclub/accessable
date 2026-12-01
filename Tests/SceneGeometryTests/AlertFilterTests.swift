@@ -75,7 +75,7 @@ struct FilteredObstacleAnnouncerTests {
     func stopIsNeverFiltered() {
         var announcer = announcer(.critical)
         let events = run(Array(repeating: object("laptop", at: 1), count: 3), announcer: &announcer)
-        #expect(events.flatMap { $0 }.map(\.text) == ["Stop. Laptop ahead."])
+        #expect(events.flatMap { $0 }.map(\.text) == ["Stop. Keep right."])
     }
 
     @Test("the user's distance moves the first warning out, and the stop distance stays")
@@ -118,6 +118,20 @@ struct FilteredObstacleAnnouncerTests {
     }
 }
 
+/// A chair dead ahead with bins standing either side of it: no way round to suggest, so the
+/// tests using it see warnings that carry no direction.
+private func boxedIn(at distance: Double) -> [ObstacleAlertInput] {
+    [(0.0, "chair", true), (-25, "bin", false), (25, "bin", false)].map { degrees, label, inPath in
+        ObstacleAlertInput(
+            detection: Detection(
+                trackID: UUID(), label: label, confidence: 0.9, boundingBox: CGRect(x: 0.4, y: 0.4, width: 0.2, height: 0.3),
+                distance: distance, bearing: RelativeBearing(degrees: degrees), origin: .geometric, isHazard: true
+            ),
+            isInPath: inPath
+        )
+    }
+}
+
 @Suite("Keeping the camera from talking too much")
 struct QuieterAnnouncementTests {
     private func chair(at distance: Double) -> ObstacleAlertInput {
@@ -136,9 +150,9 @@ struct QuieterAnnouncementTests {
         var announcer = ObstacleAnnouncer()
         var spoken: [AnnouncementEvent] = []
         // One chair, then the path clears for 6 s, then another chair.
-        for step in 0 ..< 3 { spoken += announcer.announcements(for: [chair(at: 2)], hazards: [], at: Double(step) * 0.1) }
+        for step in 0 ..< 3 { spoken += announcer.announcements(for: boxedIn(at: 2), hazards: [], at: Double(step) * 0.1) }
         for step in 3 ..< 60 { spoken += announcer.announcements(for: [], hazards: [], at: Double(step) * 0.1) }
-        for step in 60 ..< 63 { spoken += announcer.announcements(for: [chair(at: 2)], hazards: [], at: Double(step) * 0.1) }
+        for step in 60 ..< 63 { spoken += announcer.announcements(for: boxedIn(at: 2), hazards: [], at: Double(step) * 0.1) }
         #expect(spoken.map(\.hapticOnly) == [false, true])
         #expect(spoken.allSatisfy { $0.haptic != nil })
     }
@@ -162,9 +176,9 @@ struct QuieterAnnouncementTests {
         var announcer = ObstacleAnnouncer()
         var spoken: [AnnouncementEvent] = []
         // One chair, then the path clears for 9 s, past the 8 s window, then another.
-        for step in 0 ..< 3 { spoken += announcer.announcements(for: [chair(at: 2)], hazards: [], at: Double(step) * 0.1) }
+        for step in 0 ..< 3 { spoken += announcer.announcements(for: boxedIn(at: 2), hazards: [], at: Double(step) * 0.1) }
         for step in 3 ..< 90 { spoken += announcer.announcements(for: [], hazards: [], at: Double(step) * 0.1) }
-        for step in 90 ..< 93 { spoken += announcer.announcements(for: [chair(at: 2)], hazards: [], at: Double(step) * 0.1) }
+        for step in 90 ..< 93 { spoken += announcer.announcements(for: boxedIn(at: 2), hazards: [], at: Double(step) * 0.1) }
         #expect(spoken.map(\.hapticOnly) == [false, false])
     }
 
@@ -406,7 +420,7 @@ struct StraightAheadTests {
         var announcer = ObstacleAnnouncer()
         var spoken: [String] = []
         for frame in 0 ..< 3 {
-            spoken += announcer.announcements(for: [chair(at: 1)], hazards: [], at: Double(frame) * 0.1).map(\.text)
+            spoken += announcer.announcements(for: boxedIn(at: 1), hazards: [], at: Double(frame) * 0.1).map(\.text)
         }
         for frame in 3 ..< 40 {
             spoken += announcer.announcements(for: [], hazards: [], at: Double(frame) * 0.1).map(\.text)
