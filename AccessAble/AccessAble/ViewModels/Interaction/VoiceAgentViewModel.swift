@@ -92,12 +92,6 @@ final class VoiceAgentViewModel {
         listener.onPartial = { [weak self] text in self?.heard(text) }
         listener.onUtterance = { [weak self] text in self?.received(text) }
         listener.onStopped = { [weak self] error in self?.status = .unavailable(error.spokenMessage) }
-        AudioSessionCoordinator.shared.onCallChange = { [weak self] inCall in
-            guard let self else { return }
-            // Synchronously, before LiveKit sets up the session and takes the microphone.
-            if inCall { listener.stop(); settleStatus() }
-            Task { await self.refreshListening() }
-        }
         AudioSessionCoordinator.shared.onDictationChange = { [weak self] isDictating in
             self?.dictationChanged(isDictating)
         }
@@ -131,9 +125,7 @@ final class VoiceAgentViewModel {
 
     /// Starts or stops the microphone to match the key, mute, dictation and app state.
     func refreshListening() async {
-        // During a call LiveKit has the microphone and the audio session.
-        guard ClaudeAPIKeyStore.current != nil, !isMuted, !AudioSessionCoordinator.shared.isDictating,
-              !AudioSessionCoordinator.shared.isInCall, isAppActive else {
+        guard ClaudeAPIKeyStore.current != nil, !isMuted, !AudioSessionCoordinator.shared.isDictating, isAppActive else {
             listener.stop()
             settleStatus()
             return
@@ -153,8 +145,7 @@ final class VoiceAgentViewModel {
             return
         }
         // Muted, backgrounded or interrupted while asking for permission.
-        if isMuted || !isAppActive || AudioSessionCoordinator.shared.isDictating
-            || AudioSessionCoordinator.shared.isInCall {
+        if isMuted || !isAppActive || AudioSessionCoordinator.shared.isDictating {
             listener.stop()
         }
         settleStatus()

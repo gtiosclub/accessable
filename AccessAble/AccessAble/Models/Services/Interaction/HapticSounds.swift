@@ -111,10 +111,9 @@ final class HapticSounds {
     private func startEngine() -> Bool {
         let session = AVAudioSession.sharedInstance()
         // Dictation owns the session while it records; a click would end up in the transcript.
-        guard session.category != .record else { return false }
-        // During a call LiveKit owns the session; switching it to .playback would cut the
-        // call's microphone and audio. The vibration still plays, just without the click.
-        guard !AudioSessionCoordinator.shared.isInCall else { return false }
+        // .playAndRecord means the voice agent is listening or a call is on: switching to
+        // .playback below would cut that microphone off, so the vibration plays without a click.
+        guard session.category != .record, session.category != .playAndRecord else { return false }
         if !isConfigured {
             engine.attach(player)
             engine.connect(player, to: engine.mainMixerNode, format: format)

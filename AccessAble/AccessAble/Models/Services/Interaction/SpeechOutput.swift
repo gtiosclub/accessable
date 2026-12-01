@@ -7,10 +7,7 @@ final class SpeechOutput: NSObject {
     private var isInCall = false
 
     /// LiveKit owns the shared audio session until disconnect finishes.
-    func setInCall(_ inCall: Bool) {
-        isInCall = inCall
-        AudioSessionCoordinator.shared.isInCall = inCall
-    }
+    func setInCall(_ inCall: Bool) { isInCall = inCall }
     private var waiting: [ObjectIdentifier: CheckedContinuation<Void, Never>] = [:]
     private var voiceOverWaiter: (text: String, continuation: CheckedContinuation<Void, Never>)?
     /// Set once in init and read in deinit, which can run on any thread.

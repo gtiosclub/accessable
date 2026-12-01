@@ -52,7 +52,7 @@ enum TutorialTarget: Hashable {
     case settings
     case searchDestination
     case landingMic
-    case startRecordRoute
+    case startNewRoute
     case info
     case mapButton
     case callHelp
@@ -107,8 +107,8 @@ enum TutorialContent {
               message: "To tell the AI assistant your commands, unmute yourself with this button.",
               layout: .landing, target: .landingMic),
         .init(id: "startRoute",
-              message: "This is the navigation page. To record a new trip, click on “Start & Record New Route” located on the center of the screen, then tap on “Next” to continue.",
-              layout: .routeOptions, target: .startRecordRoute),
+              message: "This is the navigation page. To start a trip, click on “Start New Route” located on the center of the screen, then tap on “Next” to continue.",
+              layout: .routeOptions, target: .startNewRoute),
         .init(id: "info",
               message: "During navigation, click on the “Info button” on the top right corner to view a list of voice commands for quick actions.",
               target: .info),
@@ -128,13 +128,13 @@ enum TutorialContent {
     ]
 
     /// Buttons on the route-options mock screen, top to bottom.
-    /// The first is the one the tutorial lights up.
     static let routeOptions = [
-        "Start & Record New Route",
         "Start Recorded Route",
         "Start New Route",
         "Back",
     ]
+    /// The one the tutorial lights up.
+    static let litRouteOption = "Start New Route"
 }
 
 /// A drawn control: dim until it is the one being explained, then full color with a glow.
@@ -399,16 +399,16 @@ struct TutorialView: View {
 
     @ViewBuilder
     private func routeOptionControl(index i: Int, title: String) -> some View {
-        let isFirst = i == 0
+        let isTarget = title == TutorialContent.litRouteOption
         let isLast = i == TutorialContent.routeOptions.count - 1
         rectControl(
             title,
-            target: .startRecordRoute,
-            lit: isFirst && isLit(.startRecordRoute),
-            fill: isFirst ? Theme.red : (isLast ? Color.clear : Theme.cyan),
-            foreground: isFirst ? .white : (isLast ? Theme.textOffWhite : .black),
+            target: .startNewRoute,
+            lit: isTarget && isLit(.startNewRoute),
+            fill: isLast ? Color.clear : Theme.cyan,
+            foreground: isLast ? Theme.textOffWhite : .black,
             stroke: isLast ? Theme.cyan : nil,
-            dimsForeground: isFirst || isLast
+            dimsForeground: isLast
         )
     }
 

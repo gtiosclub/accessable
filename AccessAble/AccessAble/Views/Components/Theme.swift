@@ -167,13 +167,14 @@ struct MicButton: View {
 
     var body: some View {
         Button(action: action) {
+            // Red while muted, cyan while listening, so the state shows at a glance.
             Image(systemName: isMuted ? "mic.slash" : "mic.fill")
                 .font(.system(size: 26))
-                .foregroundStyle(Theme.textOffWhite)
+                .foregroundStyle(isMuted ? Theme.textOffWhite : .black)
                 .frame(width: 38, height: 38)
                 .padding(4)
-                .background(Theme.red, in: Circle())
-                .overlay(Circle().strokeBorder(Theme.red, lineWidth: 3))
+                .background(isMuted ? Theme.red : Theme.cyan, in: Circle())
+                .overlay(Circle().strokeBorder(isMuted ? Theme.red : Theme.cyan, lineWidth: 3))
                 .padding(3)
                 .opacity(isEnabled ? 1 : Theme.dimmedOpacity)
                 .frame(minWidth: AccessibilityMetrics.minimumTapTarget, minHeight: AccessibilityMetrics.minimumTapTarget)

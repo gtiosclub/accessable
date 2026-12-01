@@ -30,6 +30,7 @@ struct LandingView: View {
             if FeatureFlags.nfc {
                 scanButton
             }
+            VoiceAgentCaption()
             bottomBar
         }
         .padding(.horizontal, 24)

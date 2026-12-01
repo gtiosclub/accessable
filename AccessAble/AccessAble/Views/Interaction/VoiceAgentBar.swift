@@ -39,3 +39,42 @@ struct VoiceAgentMicButton: View {
         return agent.isMuted ? "Starts listening for commands" : "Stops listening until you unmute"
     }
 }
+
+/// Owner: User Interaction (3.1). A caption above the voice assistant's microphone: the words
+/// as the user speaks, then "Working on it…", the question it is waiting on, and its last reply.
+/// Hidden while there is nothing to show.
+struct VoiceAgentCaption: View {
+    @Environment(\.voiceAgent) private var agent
+
+    var body: some View {
+        if let agent, let text = text(for: agent) {
+            Text(text)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.white)
+                .multilineTextAlignment(.leading)
+                .lineLimit(3)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+                .background(.black.opacity(0.85), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .animation(.easeInOut(duration: 0.2), value: agent.status)
+                // The live words aren't read out, or VoiceOver would talk over the user; replies
+                // are already spoken.
+                .accessibilityHidden(true)
+        }
+    }
+
+    private func text(for agent: VoiceAgentViewModel) -> String? {
+        switch agent.status {
+        case .hearing(let words): words
+        case .thinking: "Working on it…"
+        case .confirming(let question): question
+        case .unavailable(let reason): reason
+        case .listening: agent.lastReply ?? "Listening… say a command"
+        case .muted: "Voice assistant muted. Tap the mic to listen."
+        case .starting: "Starting voice assistant…"
+        case .needsKey: "Tap the mic to add a Claude API key"
+        case .pausedForDictation: nil
+        }
+    }
+}
