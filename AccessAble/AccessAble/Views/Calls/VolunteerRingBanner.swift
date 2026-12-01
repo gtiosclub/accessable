@@ -16,32 +16,19 @@ struct VolunteerRingBanner: View {
     var body: some View {
         Group {
             if let ring = watcher.ring {
-                HStack(spacing: 12) {
-                    PersonAvatar(userID: ring.volunteerID, size: 48)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(watcher.volunteerName).font(.headline)
-                        Text("Is calling you").font(.footnote)
-                    }
-                    .foregroundStyle(.white)
-                    .accessibilityElement(children: .combine)
-                    .accessibilityAddTraits(.isHeader)
-                    Spacer(minLength: 8)
-                    CallControlButton(systemImage: "phone.fill", label: "Accept",
-                                      hint: "Answers the call", diameter: 48) {
+                IncomingCallScreen(
+                    name: watcher.volunteerName,
+                    subtitle: "Volunteer calling you back",
+                    avatarUserID: ring.volunteerID,
+                    accessibilityLabel: "\(watcher.volunteerName) is calling you",
+                    accept: {
                         if let (volunteer, ring) = watcher.accept() { onAccept(volunteer, ring) }
-                    }
-                    .accessibilityFocused($acceptFocused)
-                    CallControlButton(systemImage: "phone.down.fill", label: "Decline",
-                                      hint: "Declines this call", style: .end, diameter: 48) {
-                        watcher.decline()
-                    }
-                }
-                .padding(14)
-                .background(Color.black, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(.white.opacity(0.3)))
-                .padding(.horizontal, 16)
-                .padding(.top, 8)
-                .transition(.move(edge: .top).combined(with: .opacity))
+                    },
+                    decline: { watcher.decline() },
+                    acceptFocus: $acceptFocused
+                )
+                .id(ring.id)
+                .transition(.opacity)
                 .accessibilityAddTraits(.isModal)
                 .task(id: ring.id) {
                     try? await Task.sleep(for: .milliseconds(300))

@@ -44,8 +44,10 @@ struct VolunteerCallHostView: View {
                 IncomingVolunteerCallView(model: model, video: services.videoCall,
                                           myID: profile.userID, myName: profile.displayName)
                     .zIndex(1)
+                    .transition(.opacity)
             }
         }
+        .animation(.easeInOut(duration: 0.3), value: model.call?.id)
         .task(id: ListenKey(active: scenePhase == .active, attempt: model.listenerAttempt)) {
             if scenePhase == .active { await model.listen() }
             else { model.suspendListening() }
