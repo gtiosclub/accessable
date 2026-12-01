@@ -181,6 +181,43 @@ final class TripSessionViewModel {
         }
     }
 
+    /// The banner at the top of the trip screen: where directions stand while there is a status line, otherwise the
+    /// next maneuver, how far off it is and, in the tab under it, the one after. Without directions (previews) it
+    /// names the destination.
+    var directionBanner: DirectionBannerContent {
+        if let status = directionsStatus {
+            return DirectionBannerContent(
+                symbolName: hasArrived ? ManeuverKind.arrive.symbolName : nil,
+                distance: nil, instruction: status, thenSymbolName: nil, accessibilityLabel: status
+            )
+        }
+        guard let state = directions?.tripState, let maneuver = state.nextManeuver else {
+            let toward = "Walking to \(destinationName)"
+            return DirectionBannerContent(
+                symbolName: nil, distance: nil, instruction: toward, thenSymbolName: nil, accessibilityLabel: toward
+            )
+        }
+        let formatter = services?.distanceSettings.formatter ?? .metric
+        // paused, the user isn't walking toward the turn, so it waits without a distance or what comes after
+        let isWalking = state.phase == .active
+        let distance = isWalking ? state.distanceToNextManeuver : nil
+        let following = isWalking ? state.followingManeuver : nil
+        let instruction = maneuver.shownInstruction(destinationName: state.destinationName)
+        func lowercasedFirst(_ text: String) -> String { text.prefix(1).lowercased() + text.dropFirst() }
+        func sentence(_ text: String) -> String { text.hasSuffix(".") ? text : text + "." }
+        var label = sentence(distance.map { "In \(formatter.words($0)), \(lowercasedFirst(instruction))" } ?? instruction)
+        if let following {
+            label += " Then \(sentence(lowercasedFirst(following.shownInstruction(destinationName: state.destinationName))))"
+        }
+        return DirectionBannerContent(
+            symbolName: maneuver.kind.symbolName,
+            distance: distance.map(formatter.written),
+            instruction: instruction,
+            thenSymbolName: following?.kind.symbolName,
+            accessibilityLabel: label
+        )
+    }
+
     func add(_ announcement: TripAnnouncement) {
         announcements.append(announcement)
         if announcements.count > Self.visibleAnnouncementLimit {

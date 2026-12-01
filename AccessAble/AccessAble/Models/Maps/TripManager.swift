@@ -563,11 +563,18 @@ actor TripManager: TripStateProviding {
         let step = route.steps[progress.nextStepIndex]
         let instruction = progress.isOffRoute
             ? offRouteInstruction : RouteStep.withoutCompassDirection(step.instruction)
+        let followingIndex = progress.nextStepIndex + 1
+        let following = progress.isOffRoute || !route.steps.indices.contains(followingIndex)
+            ? nil : route.steps[followingIndex]
         states.send(TripState(
             phase: phase,
             destinationName: destination?.name,
             nextManeuver: Maneuver(kind: step.kind, instruction: instruction,
                                    coordinate: route.coordinates[step.coordinateIndex]),
+            followingManeuver: following.map {
+                Maneuver(kind: $0.kind, instruction: RouteStep.withoutCompassDirection($0.instruction),
+                         coordinate: route.coordinates[$0.coordinateIndex])
+            },
             distanceToNextManeuver: progress.isOffRoute ? nil : progress.distanceToNextStep,
             distanceRemaining: progress.distanceRemaining,
             isOffRoute: progress.isOffRoute,

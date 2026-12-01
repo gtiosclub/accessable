@@ -2,7 +2,8 @@ import CoreLocation
 import SwiftUI
 
 /// Owner: Maps (2.x) + Interaction (3.x). The walking screen: the live camera or the map,
-/// spoken announcements as red (obstacles) and cyan (directions) bars, and Call Help /
+/// the next direction in a banner across the top with the map / camera switch, spoken
+/// announcements as red (obstacles) and cyan (directions) bars, and Call Help /
 /// microphone / Exit Trip. Exit Trip pauses and opens the Trip Paused card, which ends it.
 ///
 /// With services it walks a real trip (`TripSessionViewModel`): the camera behind it is the
@@ -11,12 +12,10 @@ import SwiftUI
 struct ActiveTripView: View {
     @Environment(AppRouter.self) private var router
     @State private var session: TripSessionViewModel
-    @State private var showsCommands = false
     /// Where a report goes, set by the button that opens the choices, so it is what that button said.
     @State private var reportSource: ReportSource?
-    /// Report was tried from Voice Commands: its choices open once the sheet has closed, since a
-    /// dialog can't open while the sheet is still going.
-    @State private var reportsAfterCommands = false
+    /// Report a problem here and Report the blockage are hidden for now; reporting itself still works underneath.
+    private static let showsReportButtons = false
     /// The map stops above the control panel so MapKit's legal label isn't hidden under it.
     @State private var controlPanelHeight: CGFloat = 0
     private let services: AppServices?
@@ -32,25 +31,25 @@ struct ActiveTripView: View {
 
             VStack(spacing: 16) {
                 VStack(spacing: 10) {
-                    topBar
-                        .padding(.horizontal, 24)
-                        .padding(.vertical, 8)
-                    if let status = session.directionsStatus {
-                        Text(status)
-                            .font(.subheadline.weight(.medium))
+                    if session.plan.isRecording {
+                        // its own row: beside the banner, one of the two is cut off or wraps a letter a line
+                        Label("Recording", systemImage: "record.circle")
+                            .font(.subheadline.weight(.semibold))
                             .foregroundStyle(.white)
-                            .multilineTextAlignment(.center)
-                            .padding(.horizontal, 14)
+                            .padding(.horizontal, 12)
                             .padding(.vertical, 8)
-                            .background(.black.opacity(0.7), in: Capsule())
-                            .padding(.horizontal, 24)
-                            .accessibilityAddTraits(.updatesFrequently)
+                            .background(Theme.red, in: Capsule())
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .accessibilityLabel("Recording route")
                     }
+                    DirectionBanner(content: session.directionBanner) { viewToggle }
                 }
+                .padding(.horizontal, 24)
+                .padding(.top, 8)
                 .accessibilityHidden(session.isRouteBlocked || session.isPaused)
                 .environment(\.agentControlsHidden, session.isRouteBlocked || session.isPaused)
 
-                if session.isReportingAvailable {
+                if Self.showsReportButtons, session.isReportingAvailable {
                     AgentButton("Report a problem here") {
                         reportSource = .here
                     }
@@ -95,7 +94,7 @@ struct ActiveTripView: View {
                     },
                     onPause: pauseTrip,
                     onContinue: continueWalking,
-                    onReport: session.isReportingAvailable ? { reportSource = .routeAhead } : nil
+                    onReport: Self.showsReportButtons && session.isReportingAvailable ? { reportSource = .routeAhead } : nil
                 )
                 .transition(.opacity)
             }
@@ -164,28 +163,6 @@ struct ActiveTripView: View {
             Text(source == .routeAhead
                  ? "Choose the problem just ahead on your route."
                  : "Choose the problem at your location.")
-        }
-        .sheet(isPresented: $showsCommands, onDismiss: {
-            guard reportsAfterCommands else { return }
-            reportsAfterCommands = false
-            reportSource = .here
-        }) {
-            VoiceCommandsSheet(
-                onTry: { command in
-                    showsCommands = false
-                    switch command {
-                    case .pauseTrip: pauseTrip()
-                    case .callHelp: callHelp()
-                    case .reportProblem: reportsAfterCommands = true
-                    default: session.run(command)
-                    }
-                },
-                onSimulateBlockedRoute: {
-                    showsCommands = false
-                    session.simulateBlockedRoute()
-                },
-                listsReport: session.isReportingAvailable
-            )
         }
     }
 
@@ -315,53 +292,15 @@ struct ActiveTripView: View {
         }
     }
 
-    /// The recording badge has its own row: beside the switch, one of the two is cut off or wraps a letter a line.
-    private var topBar: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            if session.plan.isRecording {
-                Label("Recording", systemImage: "record.circle")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                    .background(Theme.red, in: Capsule())
-                    .padding(.top, 14)
-                    .accessibilityLabel("Recording route")
-                Spacer(minLength: 0)
-            }
-            HStack(spacing: 12) {
-                viewToggle
-                Spacer(minLength: 0)
-                CircleIconButton(systemImage: "ear", label: "Voice commands") {
-                    Haptics.play(.selection)
-                    showsCommands = true
-                }
-            }
-        }
-    }
-
-    /// Map pin on the camera; an outlined camera on the map. Also switched by a two-finger
-    /// swipe or the VoiceOver action.
-    @ViewBuilder
+    /// The map pin, in both views: it opens the map, and from the map goes back to the camera. Also switched by a
+    /// two-finger swipe or the VoiceOver action.
     private var viewToggle: some View {
-        if session.showsMap {
-            CircleIconButton(
-                systemImage: "camera",
-                label: "Camera view",
-                hint: "Obstacle warnings continue in both views",
-                fill: .black,
-                foreground: Theme.goodButton,
-                border: Theme.cameraToggleBorder,
-                action: switchView
-            )
-        } else {
-            CircleIconButton(
-                systemImage: "mappin.and.ellipse",
-                label: "Map view",
-                hint: "Obstacle warnings continue in both views",
-                action: switchView
-            )
-        }
+        CircleIconButton(
+            systemImage: "mappin.and.ellipse",
+            label: session.showsMap ? "Camera view" : "Map view",
+            hint: "Obstacle warnings continue in both views",
+            action: switchView
+        )
     }
 }
 
