@@ -18,10 +18,13 @@ struct IncomingVolunteerCallView: View {
         Group {
             if model.phase == .ringing || model.phase == .idle {
                 ringingBanner
+                    .transition(.opacity)
             } else {
                 activeCall
+                    .transition(.opacity.combined(with: .scale(scale: 1.04)))
             }
         }
+        .animation(.easeInOut(duration: 0.35), value: model.phase == .ringing || model.phase == .idle)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .foregroundStyle(.white)
         .accessibilityAddTraits(.isModal)
@@ -48,35 +51,17 @@ struct IncomingVolunteerCallView: View {
         }
     }
 
-    /// The design's "is calling you" card over the dimmed home screen.
+    /// FaceTime-style: the caller grows in over the blurred home screen, the buttons rise up.
     private var ringingBanner: some View {
-        let name = model.call?.callerFirstName ?? "Caller"
-        return ZStack(alignment: .top) {
-            Color.black.opacity(0.7).ignoresSafeArea().accessibilityHidden(true)
-            HStack(spacing: 12) {
-                PersonAvatar(isOnline: nil, size: 48)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(name).font(.headline).accessibilityAddTraits(.isHeader)
-                    Text("Is calling you").font(.footnote)
-                }
-                .accessibilityElement(children: .combine)
-                .accessibilityLabel(title)
-                .accessibilityHint("Answer within 30 seconds.")
-                Spacer(minLength: 8)
-                CallControlButton(systemImage: "phone.fill", label: "Accept",
-                                  hint: "Answers the call and connects your microphone", diameter: 48) { model.accept() }
-                    .accessibilityFocused($acceptFocused)
-                CallControlButton(systemImage: "phone.down.fill", label: "Decline",
-                                  hint: "Declines this call and returns to volunteer home", style: .end, diameter: 48) {
-                    model.decline()
-                }
-            }
-            .padding(14)
-            .background(Color.black, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(.white.opacity(0.3)))
-            .padding(.horizontal, 16)
-            .padding(.top, 8)
-        }
+        IncomingCallScreen(
+            name: model.call?.callerFirstName ?? "Caller",
+            accessibilityLabel: title,
+            acceptHint: "Answers the call and connects your microphone",
+            declineHint: "Declines this call and returns to volunteer home",
+            accept: { model.accept() },
+            decline: { model.decline() },
+            acceptFocus: $acceptFocused
+        )
     }
 
     /// The caller's camera full screen, their name at the top, the volunteer's own face or picture

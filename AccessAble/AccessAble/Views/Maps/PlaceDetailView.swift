@@ -79,27 +79,17 @@ struct PlaceDetailView: View {
                     RoutePreview(details: details, origin: origin)
                         .padding(.top, 4)
                     VStack(spacing: 14) {
-                        Button("Start & Record New Route") {
-                            Haptics.play(.success)
-                            router.push(.trip(TripPlan(
-                                place: place, route: nil, isRecording: true, origin: origin,
-                                plannedRoute: details.plannedRoute
-                            )))
-                        }
-                        .buttonStyle(.pill(.destructive))
-                        .accessibilityHint("Starts walking and saves the route you take")
-
                         if place.recordedRouteCount > 0 {
-                            Button("Start Recorded Route") { chooseRoutes(.recorded) }
+                            AgentButton("Start Recorded Route") { chooseRoutes(.recorded) }
                                 .buttonStyle(.pill(.primary))
                         }
-                        Button("Start New Route") { chooseRoutes(.new, planned: details.plannedRoute) }
+                        AgentButton("Start New Route") { chooseRoutes(.new, planned: details.plannedRoute) }
                             .buttonStyle(.pill(.primary))
 
                         if let saved = savedPlace {
                             savedStatusButton(for: saved)
                         } else {
-                            Button("Save place") {
+                            AgentButton("Save place") {
                                 saveLabel = ""
                                 showsSaveAlert = true
                             }
@@ -107,7 +97,7 @@ struct PlaceDetailView: View {
                             .accessibilityHint("Saves this place with an optional label like Home or Class")
                         }
 
-                        Button("Back") { router.pop() }
+                        AgentButton("Back") { router.pop() }
                             .buttonStyle(.pill(.outline))
                     }
                     .padding(.top, 8)
@@ -125,7 +115,7 @@ struct PlaceDetailView: View {
         .task { await details.start() }
         .alert("Save place", isPresented: $showsSaveAlert) {
             TextField("Label, e.g. Home or Class", text: $saveLabel)
-            Button("Save") {
+            AgentButton("Save") {
                 let saved = app.savedPlacesStore.save(
                     destination: details.destination,
                     label: saveLabel,
@@ -139,7 +129,7 @@ struct PlaceDetailView: View {
         }
         .alert("Rename saved place", isPresented: $showsRenameAlert) {
             TextField("Label, e.g. Home or Class", text: $renameLabel)
-            Button("Save") {
+            AgentButton("Save") {
                 guard let saved = savedPlace else { return }
                 app.savedPlacesStore.rename(id: saved.id, to: renameLabel)
                 let updatedName = app.savedPlacesStore.savedPlace(id: saved.id)?.displayName ?? saved.displayName
@@ -221,6 +211,25 @@ struct RoutePreview: View {
 
     /// Steps shown before "+ N more steps".
     private static let stepCount = 3
+    /// "+ N more steps" was tapped: every step shows, in a scrollable list.
+    @State private var isExpanded = false
+
+    private func stepList(_ steps: [String]) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ForEach(Array(steps.enumerated()), id: \.offset) { index, step in
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text("\(index + 1).")
+                        .monospacedDigit()
+                        .accessibilityHidden(true)
+                    Text(step)
+                        .lineLimit(isExpanded ? nil : 2)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel("Step \(index + 1), \(step)")
+            }
+        }
+    }
 
     var body: some View {
         if let summary = details.summary {
@@ -237,23 +246,32 @@ struct RoutePreview: View {
                         .foregroundStyle(.white.opacity(0.7))
                 }
                 VStack(alignment: .leading, spacing: 6) {
-                    // A preview only, so the card fits under the title; the trip reads every step.
-                    ForEach(Array(details.steps.prefix(Self.stepCount).enumerated()), id: \.offset) { index, step in
-                        HStack(alignment: .firstTextBaseline, spacing: 8) {
-                            Text("\(index + 1).")
-                                .monospacedDigit()
-                                .accessibilityHidden(true)
-                            Text(step)
-                                .lineLimit(2)
+                    if isExpanded {
+                        // Every step, scrollable inside the card so the buttons below stay in reach.
+                        ScrollView {
+                            stepList(details.steps)
                         }
-                        .accessibilityElement(children: .combine)
-                        .accessibilityLabel("Step \(index + 1), \(step)")
+                        .frame(maxHeight: 260)
+                        .scrollIndicators(.visible)
+                    } else {
+                        // A preview only, so the card fits under the title; the trip reads every step.
+                        stepList(Array(details.steps.prefix(Self.stepCount)))
                     }
                     let remaining = details.steps.count - Self.stepCount
                     if remaining > 0 {
-                        Text(remaining == 1 ? "+ 1 more step" : "+ \(remaining) more steps")
-                            .foregroundStyle(.white.opacity(0.7))
-                            .accessibilityLabel(remaining == 1 ? "1 more step" : "\(remaining) more steps")
+                        Button {
+                            Haptics.play(.selection)
+                            withAnimation(.easeInOut(duration: 0.2)) { isExpanded.toggle() }
+                        } label: {
+                            Label(isExpanded ? "Show fewer steps" : (remaining == 1 ? "+ 1 more step" : "+ \(remaining) more steps"),
+                                  systemImage: isExpanded ? "chevron.up" : "chevron.down")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(Theme.cyan)
+                                .frame(maxWidth: .infinity, minHeight: AccessibilityMetrics.minimumTapTarget, alignment: .leading)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(isExpanded ? "Show fewer steps" : (remaining == 1 ? "Show 1 more step" : "Show \(remaining) more steps"))
                     }
                 }
                 .font(.subheadline)
@@ -261,7 +279,7 @@ struct RoutePreview: View {
         } else if let message = details.errorMessage {
             VStack(alignment: .leading, spacing: 10) {
                 Label(message, systemImage: "exclamationmark.triangle")
-                Button("Try again") { details.retry() }
+                AgentButton("Try again") { details.retry() }
                     .buttonStyle(.pill(.outline, size: .compact))
                     .accessibilityHint("Asks for the walking route again")
             }

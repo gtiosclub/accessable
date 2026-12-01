@@ -225,6 +225,8 @@ struct AppServices: Sendable {
     /// rather than reading out a sample place that isn't there.
     @MainActor
     private static func liveTagScanner() -> any TagScanning {
+        // Off: the sample scanner, so nothing opens a scan sheet the build isn't signed for.
+        guard FeatureFlags.nfc else { return PlaceholderTagScanner() }
         #if targetEnvironment(simulator)
         return PlaceholderTagScanner()
         #else

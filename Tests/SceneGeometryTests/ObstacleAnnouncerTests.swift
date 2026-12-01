@@ -53,9 +53,9 @@ struct ObstacleAnnouncerTests {
         // Already confirmed at 2.5 m, so "Stop" comes on the first frame inside 1.2 m.
         #expect(events.map(\.count) == [0, 0, 0, 1, 1, 0])
         #expect(events[3].first?.priority == .high)
-        #expect(events[3].first?.text == "Chair ahead.")
+        #expect(events[3].first?.text == "Chair ahead. Keep right.")
         #expect(events[4].first?.priority == .critical)
-        #expect(events[4].first?.text == "Stop. Chair ahead.")
+        #expect(events[4].first?.text == "Stop. Keep right.")
         #expect(events[4].first?.haptic == .stop)
     }
 
@@ -74,12 +74,12 @@ struct ObstacleAnnouncerTests {
         #expect(events.map(\.count) == [0, 0, 0, 1, 0, 0, 1, 0, 1, 0])
         #expect(events[3].first?.priority == .normal)
         #expect(events[3].first?.haptic == .obstacleNear)
-        #expect(events[3].first?.text == "Chair ahead, 3 metres.")
+        #expect(events[3].first?.text == "Chair ahead, 3 metres. Keep right.")
         #expect(events[6].first?.priority == .high)
         #expect(events[6].first?.haptic == .obstacleNearer)
-        #expect(events[6].first?.text == "Chair ahead.")
+        #expect(events[6].first?.text == "Chair ahead. Keep right.")
         #expect(events[8].first?.priority == .critical)
-        #expect(events[8].first?.text == "Stop. Chair ahead.")
+        #expect(events[8].first?.text == "Stop. Keep right.")
     }
 
     @Test("an object first seen up close goes straight to the urgent announcement")
@@ -136,7 +136,7 @@ struct ObstacleAnnouncerTests {
         let first = announcer.announcements(for: frame, hazards: [], at: 0)
         let second = announcer.announcements(for: frame, hazards: [], at: 0.1)
         #expect(first.isEmpty)
-        #expect(second.map(\.text) == ["Wall ahead."])
+        #expect(second.map(\.text) == ["Wall ahead. Keep right."])
     }
 
     // MARK: The map decides
@@ -157,7 +157,7 @@ struct ObstacleAnnouncerTests {
         let blocked = BlockedAhead(distance: 1.0)
         let frame = [object("chair", at: 1.2), object("person", at: 3.0)]
         _ = announcer.announcements(for: frame, hazards: [], blockedAhead: blocked, at: 0)
-        #expect(announcer.announcements(for: frame, hazards: [], blockedAhead: blocked, at: 0.1).first?.text == "Stop. Chair ahead.")
+        #expect(announcer.announcements(for: frame, hazards: [], blockedAhead: blocked, at: 0.1).first?.text == "Stop. Keep right.")
     }
 
     @Test("a detection the map does not confirm is not announced")
@@ -173,7 +173,9 @@ struct ObstacleAnnouncerTests {
     @Test("after a stop, an empty corridor earns one \"Path clear\"")
     func pathClear() {
         var announcer = ObstacleAnnouncer()
-        let events = run([chair(at: 0.9), chair(at: 0.9), nil, nil, nil, nil, nil], step: 0.5, announcer: &announcer)
+        // A plan with no way round, so no direction is given and none is answered.
+        let events = run([chair(at: 0.9), chair(at: 0.9), nil, nil, nil, nil, nil],
+                         path: Array(repeating: .blocked, count: 7), step: 0.5, announcer: &announcer)
         #expect(events.map(\.count) == [0, 1, 0, 0, 0, 0, 1])
         #expect(events[6].first?.text == "Path clear.")
         #expect(events[6].first?.priority == .normal)
@@ -183,7 +185,8 @@ struct ObstacleAnnouncerTests {
     @Test("a warning that never became a stop is not followed by \"Path clear\"")
     func noClearAfterWarningOnly() {
         var announcer = ObstacleAnnouncer()
-        let events = run([chair(at: 1.9), chair(at: 1.9), nil, nil, nil, nil, nil], step: 0.5, announcer: &announcer)
+        let events = run([chair(at: 1.9), chair(at: 1.9), nil, nil, nil, nil, nil],
+                         path: Array(repeating: .blocked, count: 7), step: 0.5, announcer: &announcer)
         #expect(events.map(\.count) == [0, 1, 0, 0, 0, 0, 0])
     }
 
@@ -193,7 +196,7 @@ struct ObstacleAnnouncerTests {
         let events = run([
             chair(at: 0.9), chair(at: 0.9), nil, nil, nil, nil, nil,
             chair(at: 0.9), chair(at: 0.9), chair(at: 0.9),
-        ], step: 0.5, announcer: &announcer)
+        ], path: Array(repeating: .blocked, count: 10), step: 0.5, announcer: &announcer)
         #expect(events.map(\.count) == [0, 1, 0, 0, 0, 0, 1, 0, 0, 1])
     }
 
@@ -282,8 +285,70 @@ struct ObstacleAnnouncerTests {
 
         var ahead = ObstacleAnnouncer()
         let wall = object("wall", at: 1.8)
-        // straight ahead with no plan: either side could be wrong, so no advice
-        #expect(run([wall, wall], announcer: &ahead)[1].first?.text == "Wall ahead.")
+        // straight ahead with nothing beside it: round it on the right by default
+        #expect(run([wall, wall], announcer: &ahead)[1].first?.text == "Wall ahead. Keep right.")
+    }
+
+    // MARK: Which way round, synced with Maps
+
+    /// Two frames of `frame`, returning the second frame's warning text.
+    private func said(
+        _ frame: [ObstacleAlertInput], path: PathAssessment? = nil,
+        routeSide: TurnSide? = nil, avoiding: Set<TurnSide> = []
+    ) -> String? {
+        var announcer = ObstacleAnnouncer()
+        _ = announcer.announcements(for: frame, hazards: [], path: path, at: 0, routeSide: routeSide, avoiding: avoiding)
+        return announcer.announcements(
+            for: frame, hazards: [], path: path, at: 0.1, routeSide: routeSide, avoiding: avoiding
+        ).first?.text
+    }
+
+    @Test("a pole dead ahead always comes with a way round")
+    func poleGetsADirection() {
+        #expect(said([object("pole", at: 2)]) == "Pole ahead. Keep right.")
+        #expect(said([object("pole", at: 1)]) == "Stop. Keep right.")
+        // A pole just left of centre is passed on the right, just right of it on the left.
+        #expect(said([object("pole", at: 2, bearing: RelativeBearing(degrees: 8))]) == "Pole ahead. Keep left.")
+    }
+
+    @Test("when Maps turns left next, a pole dead ahead is passed on the left")
+    func keepsToTheRouteSide() {
+        #expect(said([object("pole", at: 2)], routeSide: .left) == "Pole ahead. Keep left.")
+        #expect(said([object("pole", at: 2)], routeSide: .right) == "Pole ahead. Keep right.")
+        // The plan agrees the path past it is open: the route still picks the side.
+        #expect(said([object("pole", at: 2)], path: .clear, routeSide: .left) == "Pole ahead. Keep left.")
+    }
+
+    @Test("not the route's side when something is coming from it, or standing there")
+    func routeSideNotOpen() {
+        let pole = object("pole", at: 2)
+        #expect(said([pole], routeSide: .left, avoiding: [.left]) == "Pole ahead. Keep right.")
+        let bin = object("bin", at: 2.5, inPath: false, bearing: RelativeBearing(degrees: -25))
+        #expect(said([pole, bin], routeSide: .left) == "Pole ahead. Keep right.")
+    }
+
+    @Test("something to one side is passed on the other, whatever the route")
+    func sideOfTheObjectWins() {
+        let bench = object("bench", at: 1.8, bearing: RelativeBearing(degrees: 20))
+        #expect(said([bench], routeSide: .right) == "Bench ahead on your right. Keep left.")
+        // …and not towards something coming from the left: no advice beats a wrong one.
+        #expect(said([bench], avoiding: [.left]) == "Bench ahead on your right.")
+    }
+
+    @Test("a plan's sidestep is still what is said when the map has one")
+    func planStillLeads() {
+        let left = PathAssessment(clearDirection: .left, sidestep: -0.5)
+        #expect(said([object("pole", at: 2)], path: left, routeSide: .right) == "Pole ahead. One step left.")
+    }
+
+    @Test("the screen's arrow shows the side that was said")
+    func screenShowsTheSide() {
+        var announcer = ObstacleAnnouncer()
+        let pole = [object("pole", at: 2)]
+        _ = announcer.announcements(for: pole, hazards: [], at: 0, routeSide: .left)
+        _ = announcer.announcements(for: pole, hazards: [], at: 0.1, routeSide: .left)
+        #expect(announcer.currentWarning?.side == .left)
+        #expect(announcer.currentWarning?.advice == "Keep left")
     }
 
     // MARK: Eligibility and metadata

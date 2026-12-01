@@ -20,6 +20,7 @@ final class SpeechDictation {
     /// From activating the audio session until capture stops. Without it, cancelling a dictation that
     /// never started still deactivated the session, which cuts off speech that's playing.
     @ObservationIgnored private var isCapturing = false
+    @ObservationIgnored private var holdsMicrophone = false
     /// Partial and final transcripts. `isFinal` is true once Speech has finished the utterance.
     @ObservationIgnored var onTranscript: ((String, _ isFinal: Bool) -> Void)?
     /// Called with a message that's safe to read aloud whenever dictation fails.
@@ -50,6 +51,9 @@ final class SpeechDictation {
 
         task?.cancel()
         task = nil
+        // The voice agent lets go of the microphone until this dictation ends.
+        AudioSessionCoordinator.shared.dictationWillStart()
+        holdsMicrophone = true
         let recognitionRequest = SFSpeechAudioBufferRecognitionRequest()
         recognitionRequest.shouldReportPartialResults = true
         recognitionRequest.requiresOnDeviceRecognition = true
@@ -113,6 +117,13 @@ final class SpeechDictation {
     }
 
     private func stopAudioCapture() {
+        // Released even if capture never started, so the voice agent gets the microphone back.
+        defer {
+            if holdsMicrophone {
+                holdsMicrophone = false
+                AudioSessionCoordinator.shared.dictationDidEnd()
+            }
+        }
         guard isCapturing else { return }
         isCapturing = false
         if let audioEngine {

@@ -42,6 +42,7 @@ struct VolunteerChatView: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Back")
+            .agentButton("Back") { router.pop() }
 
             PersonAvatar(userID: volunteer.id, isOnline: isOnline, size: 48)
             VStack(alignment: .leading, spacing: 2) {
@@ -57,7 +58,8 @@ struct VolunteerChatView: View {
             .accessibilityElement(children: .combine)
             Spacer()
             if isOnline {
-                CircleIconButton(systemImage: "phone.fill", label: "Video call \(volunteer.name)", diameter: 44) {
+                CircleIconButton(systemImage: "phone.fill", label: "Video call \(volunteer.name)", diameter: 44,
+                                 agentNeedsConfirmation: true) {
                     // The real call flow: consent screen first, then rings this volunteer.
                     Haptics.play(.medium)
                     router.push(.call(volunteer))
@@ -142,6 +144,7 @@ struct ChatConversationView: View {
                 .lineLimit(1...4)
                 .submitLabel(.send)
                 .onSubmit { send() }
+                .agentTextField("Message", text: $model.draft, hint: "submit sends it", onSubmit: send)
             Button { send() } label: {
                 Image(systemName: "paperplane")
                     .font(.title2)
@@ -150,6 +153,8 @@ struct ChatConversationView: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel(model.isSending ? "Sending" : "Send")
+            // Inside .disabled, so the agent sees when there's nothing to send.
+            .agentButton("Send", action: send)
             .disabled(!model.canSend)
         }
         .padding(.leading, 20)

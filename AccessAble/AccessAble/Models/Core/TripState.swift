@@ -60,6 +60,13 @@ struct Maneuver: Codable, Hashable, Sendable {
     /// Human-readable instruction, e.g. "Turn left onto Ferst Drive".
     var instruction: String
     var coordinate: GeoCoordinate
+
+    /// The instruction for the screen. Valhalla's generic arrival is past tense, which reads as arrived while still
+    /// walking, so it becomes "Arrive at <destination>".
+    func shownInstruction(destinationName: String?) -> String {
+        kind == .arrive && instruction.hasPrefix("You have arrived")
+            ? "Arrive at \(destinationName ?? "your destination")" : instruction
+    }
 }
 
 /// Snapshot of the current trip, published by the Maps subteam (2.2) and read by UI and the Live Activity.
@@ -67,6 +74,8 @@ struct TripState: Codable, Hashable, Sendable {
     var phase: TripPhase
     var destinationName: String?
     var nextManeuver: Maneuver?
+    /// The maneuver after `nextManeuver`, for the trip screen's "Then" tab; nil off route and at the last one.
+    var followingManeuver: Maneuver?
     /// Metres along the route to `nextManeuver`.
     var distanceToNextManeuver: Double?
     /// Metres along the route to the destination.
@@ -82,6 +91,7 @@ struct TripState: Codable, Hashable, Sendable {
         phase: TripPhase,
         destinationName: String? = nil,
         nextManeuver: Maneuver? = nil,
+        followingManeuver: Maneuver? = nil,
         distanceToNextManeuver: Double? = nil,
         distanceRemaining: Double? = nil,
         isOffRoute: Bool = false,
@@ -91,6 +101,7 @@ struct TripState: Codable, Hashable, Sendable {
         self.phase = phase
         self.destinationName = destinationName
         self.nextManeuver = nextManeuver
+        self.followingManeuver = followingManeuver
         self.distanceToNextManeuver = distanceToNextManeuver
         self.distanceRemaining = distanceRemaining
         self.isOffRoute = isOffRoute

@@ -103,11 +103,13 @@ final class AppViewModel {
 
         phoneAimingHelpFlag.set(preferences.phoneAimingHelp)
         let aimingFlag = phoneAimingHelpFlag
-        let tripCamera = TripCameraCoordinator(
+        var tripCamera = TripCameraCoordinator(
             trip: self.services.trip, camera: self.services.tripCamera,
             recovery: self.services.guidanceRecovery, announcements: announcements,
             phoneAimingHelp: { aimingFlag.get() }
         )
+        let runtimeSettings = self.services.runtimeSettings
+        tripCamera.routeSide = { runtimeSettings.routeSide = $0 }
         tripCameraTask = Task { await tripCamera.run() }
         let tripActivity = TripActivityController(
             trip: self.services.trip, activity: self.services.tripActivity, distances: self.services.distanceSettings,

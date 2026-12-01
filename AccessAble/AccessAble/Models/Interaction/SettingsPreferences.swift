@@ -9,19 +9,25 @@ import Synchronization
 struct SettingsPreferences: Codable, Hashable, Sendable {
     var phoneAimingHelp: Bool
     var usesMetricUnits: Bool
+    /// Also give walking time with distances in directions.
+    var usesTimeForDistance: Bool
     var usesSystemScreenReader: Bool
     var quickSettingsEnabled: Bool
     /// Names nearby places while the user holds the phone flat on the home screen and turns.
     var pointToScan: Bool
+    /// Show an explanation under each choice on the Settings page.
+    var includesSettingsDescriptions: Bool
 
     /// Defaults for a new user. Metric follows the device's region.
     static var `default`: SettingsPreferences {
         SettingsPreferences(
             phoneAimingHelp: true,
             usesMetricUnits: Locale.current.measurementSystem == .metric,
+            usesTimeForDistance: true,
             usesSystemScreenReader: true,
             quickSettingsEnabled: true,
-            pointToScan: false
+            pointToScan: false,
+            includesSettingsDescriptions: false
         )
     }
 }
@@ -29,7 +35,8 @@ struct SettingsPreferences: Codable, Hashable, Sendable {
 // Settings saved before a field existed still load, with that field's default.
 extension SettingsPreferences {
     private enum CodingKeys: String, CodingKey {
-        case phoneAimingHelp, usesMetricUnits, usesSystemScreenReader, quickSettingsEnabled, pointToScan
+        case phoneAimingHelp, usesMetricUnits, usesTimeForDistance, usesSystemScreenReader, quickSettingsEnabled, pointToScan
+        case includesSettingsDescriptions
     }
 
     init(from decoder: any Decoder) throws {
@@ -38,9 +45,11 @@ extension SettingsPreferences {
             phoneAimingHelp: try container.decodeIfPresent(Bool.self, forKey: .phoneAimingHelp) ?? true,
             usesMetricUnits: try container.decodeIfPresent(Bool.self, forKey: .usesMetricUnits)
                 ?? (Locale.current.measurementSystem == .metric),
+            usesTimeForDistance: try container.decodeIfPresent(Bool.self, forKey: .usesTimeForDistance) ?? true,
             usesSystemScreenReader: try container.decodeIfPresent(Bool.self, forKey: .usesSystemScreenReader) ?? true,
             quickSettingsEnabled: try container.decodeIfPresent(Bool.self, forKey: .quickSettingsEnabled) ?? true,
-            pointToScan: try container.decodeIfPresent(Bool.self, forKey: .pointToScan) ?? false
+            pointToScan: try container.decodeIfPresent(Bool.self, forKey: .pointToScan) ?? false,
+            includesSettingsDescriptions: try container.decodeIfPresent(Bool.self, forKey: .includesSettingsDescriptions) ?? false
         )
     }
 }
@@ -69,6 +78,7 @@ final class RuntimeSettings: Sendable {
     private struct State: Sendable {
         var phoneAimingHelp = true
         var usesMetricUnits = true
+        var routeSide: TurnSide?
     }
     
     private let state = Mutex(State())
@@ -81,5 +91,13 @@ final class RuntimeSettings: Sendable {
     var usesMetricUnits: Bool {
         get { state.withLock { $0.usesMetricUnits } }
         set { state.withLock { $0.usesMetricUnits = newValue } }
+    }
+
+    /// The side of Maps' next turn while a trip is walked and the turn is near; nil otherwise.
+    /// The camera goes round obstacles on this side when it is free, so the user is already
+    /// on the side they need for the turn. Set by `TripCameraCoordinator`.
+    var routeSide: TurnSide? {
+        get { state.withLock { $0.routeSide } }
+        set { state.withLock { $0.routeSide = newValue } }
     }
 }

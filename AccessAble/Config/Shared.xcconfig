@@ -6,3 +6,15 @@
 ROUTING_SERVERS = stadia,fossgis
 
 #include? "Secrets.xcconfig"
+
+// NFC tag reading (Read Tag on the home screen, the "Scan a Tag" shortcut). Set to YES to turn it
+// on. YES needs a paid Apple developer team: personal teams can't sign the NFC entitlement.
+ENABLE_NFC = NO
+
+// Derived from ENABLE_NFC; leave these alone.
+NFC_ENTITLEMENTS_YES = AccessAble.entitlements
+NFC_ENTITLEMENTS_NO =
+CODE_SIGN_ENTITLEMENTS = $(NFC_ENTITLEMENTS_$(ENABLE_NFC))
+NFC_CONDITION_YES = NFC
+NFC_CONDITION_NO =
+SWIFT_ACTIVE_COMPILATION_CONDITIONS = $(inherited) $(NFC_CONDITION_$(ENABLE_NFC))

@@ -1,11 +1,10 @@
 import MapKit
 import SwiftUI
 
-/// Owner: Maps (2.x). Home screen: Settings, Dev Tools and Voice commands at the top, Search
-/// Destination at the bottom, over a plain background for now (a static image is to come).
-///
-/// There is no camera or map here, so no camera/map switch either: the camera runs on the
-/// trip screen, where the switch is, and from Dev Tools.
+/// Owner: Maps (2.x). Home screen, as in the Figma "Planned Saved" frame: the map of where the
+/// user is, Settings and Voice Commands at the top, and Search Destination with the voice
+/// assistant's microphone at the bottom. Point to Scan's mute button shows above them while
+/// that setting is on.
 struct LandingView: View {
     @Environment(AppRouter.self) private var router
     @Environment(AppViewModel.self) private var app
@@ -21,21 +20,30 @@ struct LandingView: View {
     }
 
     var body: some View {
-        VStack(spacing: 12) {
+        VStack(spacing: 16) {
             topBar
+                .padding(.vertical, 8)
             Spacer()
             if app.preferences.pointToScan {
                 muteScanButton
             }
-            scanButton
-            searchButton
+            if FeatureFlags.nfc {
+                scanButton
+            }
+            VoiceAgentCaption()
+            bottomBar
         }
         .padding(.horizontal, 24)
         .padding(.bottom, 12)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Theme.navy.ignoresSafeArea())
+        .background {
+            CampusMap(accessibilityLabel: "Map of where you are", onOpenPlace: { destination in
+                Haptics.play(.selection)
+                router.push(.destination(destination))
+            })
+        }
         .toolbar(.hidden, for: .navigationBar)
-        .sheet(isPresented: $showsCommands) {
+        .fullScreenCover(isPresented: $showsCommands) {
             VoiceCommandsSheet()
         }
         .sheet(isPresented: $showsQuickSettings) {
@@ -54,7 +62,7 @@ struct LandingView: View {
         .onChange(of: scenePhase) { _, phase in
             scanModel?.setSceneActive(phase == .active)
         }
-        // a sheet doesn't fire onDisappear
+        // a full-screen cover doesn't fire onDisappear
         .onChange(of: showsCommands) { _, shown in
             scanModel?.setHomeCovered(shown || showsQuickSettings)
         }
@@ -69,7 +77,36 @@ struct LandingView: View {
         .onChange(of: intents.scanRequested, initial: true) { _, requested in
             guard requested else { return }
             intents.scanRequested = false
+            guard FeatureFlags.nfc else { return }
             Task { await tagScan.scan() }
+        }
+    }
+
+    /// Reads an NFC sticker on a door plaque, an elevator panel or a room number. The hint says
+    /// where the antenna is, because that is the part a blind user cannot see.
+    private var scanButton: some View {
+        VStack(spacing: 6) {
+            AgentButton(tagScan.isScanning ? "Reading…" : "Read Tag") {
+                Task { await tagScan.scan() }
+            }
+            .buttonStyle(.pill(.outline))
+            .background(.black, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .disabled(tagScan.isScanning)
+            // "Read", not "Scan": Home also has Point to scan's "Mute scan".
+            .accessibilityLabel("Read a tag")
+            .accessibilityHint("Hold the top of your phone against a tagged door, elevator, or sign")
+
+            if let reading = tagScan.lastReading {
+                Text(reading)
+                    .font(.subheadline)
+                    .foregroundStyle(.white)
+                    .multilineTextAlignment(.center)
+                    .padding(8)
+                    .background(.black.opacity(0.8), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    // Already spoken through the announcement engine; VoiceOver reading it
+                    // again would say it twice.
+                    .accessibilityHidden(true)
+            }
         }
     }
 
@@ -88,75 +125,43 @@ struct LandingView: View {
 
     private var muteScanButton: some View {
         let muted = scanModel?.scanMuted ?? false
-        return Button {
+        return AgentButton(muted ? "Unmute scan" : "Mute scan") {
             scanModel?.toggleMute()
-        } label: {
-            Text(muted ? "Unmute scan" : "Mute scan")
-                .frame(maxWidth: .infinity, minHeight: AccessibilityMetrics.minimumTapTarget)
         }
         .buttonStyle(.pill(.outline))
+        .background(.black, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
     }
 
+    /// Figma "navigation": Settings on the left, Voice Commands (the ear) on the right. Quick
+    /// Settings sits beside Settings while it is turned on in Settings.
     private var topBar: some View {
-        HStack {
-            HStack(spacing: 8) {
+        HStack(alignment: .top) {
+            HStack(spacing: 12) {
                 CircleIconButton(systemImage: "gearshape", label: "Settings") {
                     router.push(.settings)
                 }
                 if app.preferences.quickSettingsEnabled {
-                    CircleIconButton(systemImage: "slider.horizontal.3", label: "Quick Settings", hint: "Frequently used preferences") {
+                    CircleIconButton(systemImage: "slider.horizontal.3", label: "Quick Settings",
+                                     hint: "Frequently used preferences") {
                         showsQuickSettings = true
                     }
                 }
             }
             Spacer()
-            Button {
-                router.push(.developerTools)
-            } label: {
-                Label("Dev Tools", systemImage: "hammer.fill")
-            }
-            .buttonStyle(.pill(.outline, size: .compact))
-            .background(.black.opacity(0.6), in: Capsule())
-            .accessibilityLabel("Developer tools")
-            .accessibilityHint("Computer vision, maps, haptics, and command features")
-            Spacer()
-            CircleIconButton(systemImage: "info", label: "Voice commands") {
+            CircleIconButton(systemImage: "ear", label: "Voice commands") {
                 Haptics.play(.selection)
                 showsCommands = true
             }
         }
     }
 
-    /// Reads an NFC sticker on a door plaque, an elevator panel or a room number. The hint says
-    /// where the antenna is, because that is the part a blind user cannot see.
-    private var scanButton: some View {
-        VStack(spacing: 6) {
-            Button {
-                Task { await tagScan.scan() }
-            } label: {
-                Label(tagScan.isScanning ? "Reading…" : "Read Tag", systemImage: "wave.3.right")
-            }
-            .buttonStyle(.pill(.outline))
-            .disabled(tagScan.isScanning)
-            // "Read", not "Scan": Home also has Point to scan's "Mute scan".
-            .accessibilityLabel("Read a tag")
-            .accessibilityHint("Hold the top of your phone against a tagged door, elevator, or sign")
-
-            if let reading = tagScan.lastReading {
-                Text(reading)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                    // Already spoken through the announcement engine; VoiceOver reading it
-                    // again would say it twice.
-                    .accessibilityHidden(true)
-            }
+    /// Figma: Search Destination with the voice assistant's microphone beside it.
+    private var bottomBar: some View {
+        HStack(spacing: 16) {
+            AgentButton("Search Destination") { router.push(.search) }
+                .buttonStyle(.pill(.primary))
+            VoiceAgentMicButton()
         }
-    }
-
-    private var searchButton: some View {
-        Button("Search Destination") { router.push(.search) }
-            .buttonStyle(.pill(.primary))
     }
 }
 
@@ -175,7 +180,11 @@ struct CampusMap: View {
     /// Degrees clockwise from true north the user faces, from the app's own heading; nil goes by the map's compass,
     /// which it gives only while following with heading.
     var facing: Double?
+    /// Set on the home screen: tapping a place on the map shows "Category: Name" (Figma), and
+    /// tapping that label opens the place.
+    var onOpenPlace: ((Destination) -> Void)?
     @Environment(\.colorSchemeContrast) private var contrast
+    @State private var selectedPlace: MapFeature?
 
     /// Shown until a location arrives, and in previews.
     private static let campus = MapCameraPosition.region(MKCoordinateRegion(
@@ -187,9 +196,19 @@ struct CampusMap: View {
     @State private var position = MapCameraPosition.userLocation(followsHeading: true, fallback: campus)
     /// Degrees clockwise from north that the map is turned, so the arrow can be turned back to where the user faces.
     @State private var mapHeading: Double = 0
+    /// Ticks every second while the marker rests on MapKit's compass reading, so an old reading turns back
+    /// into a dot. Not a TimelineView: MapKit can render annotations off the main thread, where that view's
+    /// main-actor content closure traps under Swift 6.
+    @State private var clock = Date.now
 
     var body: some View {
-        Map(position: $position) {
+        Map(position: $position, selection: $selectedPlace) {
+            if let selectedPlace, onOpenPlace != nil {
+                Annotation(selectedPlace.title ?? "Place", coordinate: selectedPlace.coordinate, anchor: .top) {
+                    placeLabel(selectedPlace)
+                }
+                .annotationTitles(.hidden)
+            }
             if let routeLine {
                 // a dark casing keeps the white line visible over roofs, roads and grass alike
                 MapPolyline(coordinates: routeLine)
@@ -220,6 +239,7 @@ struct CampusMap: View {
             }
         }
         .mapStyle(.imagery(elevation: .flat))
+        .mapFeatureSelectionDisabled { _ in onOpenPlace == nil }
         .mapControls {
             MapCompass()
             // following stops when the user pans; this brings it back
@@ -228,9 +248,52 @@ struct CampusMap: View {
         .onMapCameraChange(frequency: .continuous) { context in
             mapHeading = context.camera.heading
         }
+        .task(id: facing == nil) {
+            guard facing == nil else { return }
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(1))
+                clock = .now
+            }
+        }
         .ignoresSafeArea()
-        .accessibilityElement(children: .ignore)
+        // On the home screen VoiceOver can reach the map's places and the label; elsewhere it's one element.
+        .accessibilityElement(children: onOpenPlace == nil ? .ignore : .contain)
         .accessibilityLabel(accessibilityLabel)
+    }
+
+    /// Figma "description of selected": a black rounded label under the place.
+    private func placeLabel(_ feature: MapFeature) -> some View {
+        let name = feature.title ?? "Place"
+        let category = feature.pointOfInterestCategory.map(Self.categoryName)
+        let text = category.map { "\($0): \(name)" } ?? name
+        return Button {
+            selectedPlace = nil
+            onOpenPlace?(Destination(
+                name: name,
+                coordinate: GeoCoordinate(latitude: feature.coordinate.latitude, longitude: feature.coordinate.longitude)
+            ))
+        } label: {
+            Text(text)
+                .font(.body)
+                .foregroundStyle(.white)
+                .multilineTextAlignment(.leading)
+                .frame(maxWidth: 200, alignment: .leading)
+                .padding(10)
+                .background(.black, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .padding(.top, 8)
+        .accessibilityLabel(text)
+        .accessibilityHint("Opens this place")
+    }
+
+    /// "MKPOICategoryPublicTransport" → "Public Transport".
+    static func categoryName(_ category: MKPointOfInterestCategory) -> String {
+        let raw = category.rawValue.replacingOccurrences(of: "MKPOICategory", with: "")
+        return raw.reduce(into: "") { text, letter in
+            if letter.isUppercase, !text.isEmpty { text.append(" ") }
+            text.append(letter)
+        }
     }
 
     /// An arrow the way the user faces, turned back by however far the map is turned, or a dot while neither `facing`
@@ -241,13 +304,10 @@ struct CampusMap: View {
         if let facing {
             marker(facing: facing)
         } else {
-            TimelineView(.periodic(from: .now, by: 1)) { context in
-                let reading = heading.flatMap {
-                    Self.fallbackFacing(trueHeading: $0.trueHeading, magneticHeading: $0.magneticHeading,
-                                        accuracy: $0.headingAccuracy, timestamp: $0.timestamp, now: context.date)
-                }
-                marker(facing: reading)
-            }
+            marker(facing: heading.flatMap {
+                Self.fallbackFacing(trueHeading: $0.trueHeading, magneticHeading: $0.magneticHeading,
+                                    accuracy: $0.headingAccuracy, timestamp: $0.timestamp, now: clock)
+            })
         }
     }
 

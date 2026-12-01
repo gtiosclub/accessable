@@ -769,3 +769,48 @@ struct TripScreenCameraTests {
         #expect(session.isCameraReady)
     }
 }
+
+/// Which side obstacle advice keeps the user to: the side of the next turn, once it is near.
+struct TripRouteSideTests {
+    private func state(
+        _ kind: ManeuverKind, in distance: Double, phase: TripPhase = .active, offRoute: Bool = false
+    ) -> TripState {
+        TripState(
+            phase: phase,
+            nextManeuver: Maneuver(kind: kind, instruction: "Turn", coordinate: GeoCoordinate(latitude: 33.77, longitude: -84.39)),
+            distanceToNextManeuver: distance, isOffRoute: offRoute
+        )
+    }
+
+    @Test
+    func aNearTurnGivesItsSide() {
+        #expect(TripCameraCoordinator.routeSide(of: state(.turnLeft, in: 20)) == .left)
+        #expect(TripCameraCoordinator.routeSide(of: state(.slightLeft, in: 20)) == .left)
+        #expect(TripCameraCoordinator.routeSide(of: state(.turnRight, in: 20)) == .right)
+        #expect(TripCameraCoordinator.routeSide(of: state(.slightRight, in: 40)) == .right)
+    }
+
+    @Test
+    func noSideWhenTheTurnIsFarOrHasNoSide() {
+        #expect(TripCameraCoordinator.routeSide(of: state(.turnLeft, in: 200)) == nil)
+        #expect(TripCameraCoordinator.routeSide(of: state(.straight, in: 10)) == nil)
+        #expect(TripCameraCoordinator.routeSide(of: state(.cross, in: 10)) == nil)
+        #expect(TripCameraCoordinator.routeSide(of: state(.uTurn, in: 10)) == nil)
+    }
+
+    @Test
+    func noSideOffRouteOrWhilePaused() {
+        #expect(TripCameraCoordinator.routeSide(of: state(.turnLeft, in: 20, offRoute: true)) == nil)
+        #expect(TripCameraCoordinator.routeSide(of: state(.turnLeft, in: 20, phase: .paused)) == nil)
+    }
+
+    @Test
+    func theCameraIsToldAndClearedWhenTheTripEnds() async {
+        let told = Mutex<[TurnSide?]>([])
+        let trip = ScriptedTrip(phases: [.planning])
+        var coordinator = TripCameraCoordinator(trip: trip, camera: TripCamera(scene: RecordingScene(), geoTracking: nil))
+        coordinator.routeSide = { side in told.withLock { $0.append(side) } }
+        await coordinator.run()
+        #expect(told.withLock { $0 } == [nil, nil])
+    }
+}
