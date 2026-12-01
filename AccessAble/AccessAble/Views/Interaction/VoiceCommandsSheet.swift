@@ -5,7 +5,6 @@ import SwiftUI
 /// commands that work there be tried by tapping them.
 struct VoiceCommandsSheet: View {
     var onTry: ((VoiceCommandHint) -> Void)?
-    var onSimulateBlockedRoute: (() -> Void)?
     /// Lists the report command; only where reporting is available.
     var listsReport = false
     @Environment(\.dismiss) private var dismiss
@@ -24,17 +23,6 @@ struct VoiceCommandsSheet: View {
 
                 ForEach(VoiceCommandHint.Section.allCases) { section in
                     commandSection(section)
-                }
-
-                if let onSimulateBlockedRoute {
-                    VStack(alignment: .leading, spacing: 16) {
-                        Text("Preview")
-                            .font(.title.bold())
-                            .accessibilityAddTraits(.isHeader)
-                        Button("Show a blocked route alert", action: onSimulateBlockedRoute)
-                            .buttonStyle(.pill(.outline))
-                    }
-                    .foregroundStyle(Theme.textOffWhite)
                 }
             }
             .padding(.horizontal, 24)
@@ -105,6 +93,6 @@ struct VoiceCommandsSheet: View {
 }
 
 #Preview("On a trip") {
-    VoiceCommandsSheet(onTry: { _ in }, onSimulateBlockedRoute: {})
+    VoiceCommandsSheet(onTry: { _ in })
         .preferredColorScheme(.dark)
 }
