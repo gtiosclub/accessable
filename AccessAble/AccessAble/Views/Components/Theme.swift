@@ -29,6 +29,8 @@ enum Theme {
     static let darkGreyLabel = Color(hex: 0x4F4F4F)
     /// The "you are here" arrow on the trip map.
     static let userArrow = Color(hex: 0x271EC5)
+    /// Ring around the Camera button when the trip shows the map.
+    static let cameraToggleBorder = Color(hex: 0xC4FDFA)
 }
 
 // MARK: - Buttons

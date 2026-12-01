@@ -267,15 +267,28 @@ struct ActiveTripView: View {
         }
     }
 
-    /// The map pin, in both views: it opens the map, and from the map goes back to the camera. Also switched by a
-    /// two-finger swipe or the VoiceOver action.
+    /// The map pin opens the map; on the map, the camera button goes back to live computer vision. Also switched
+    /// by a two-finger swipe or the VoiceOver action.
+    @ViewBuilder
     private var viewToggle: some View {
-        CircleIconButton(
-            systemImage: "mappin.and.ellipse",
-            label: session.showsMap ? "Camera view" : "Map view",
-            hint: "Obstacle warnings continue in both views",
-            action: switchView
-        )
+        if session.showsMap {
+            CircleIconButton(
+                systemImage: "camera",
+                label: "Camera view",
+                hint: "Obstacle warnings continue in both views",
+                fill: .black,
+                foreground: Theme.goodButton,
+                border: Theme.cameraToggleBorder,
+                action: switchView
+            )
+        } else {
+            CircleIconButton(
+                systemImage: "mappin.and.ellipse",
+                label: "Map view",
+                hint: "Obstacle warnings continue in both views",
+                action: switchView
+            )
+        }
     }
 }
 
