@@ -70,6 +70,11 @@ struct ActiveTripView: View {
                     voiceCaption(state)
                         .padding(.horizontal, 24)
                         .transition(.opacity)
+                } else {
+                    // The voice assistant listens on the trip too ("call help"): what it heard,
+                    // what it is doing, and what it said, as on the home screen.
+                    VoiceAgentCaption()
+                        .padding(.horizontal, 24)
                 }
                 TripControlPanel(
                     onCallHelp: callHelp,

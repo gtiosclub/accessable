@@ -134,19 +134,21 @@ struct AnnouncementEngineTests {
         AnnouncementEvent(category: .maneuver, priority: .high, text: key, source: .navigation, dedupKey: key)
     }
 
+    /// The volunteer is talking: turns, warnings (critical ones too) and everything else are
+    /// dropped, and only the call's own prompts get through.
     @Test
-    func duringACallOnlyManeuversAndCriticalEventsAreDelivered() async {
+    func duringACallOnlyCallPromptsAreDelivered() async {
         let engine = await makeEngine(RecordingHaptics())
         await engine.setInCall(true)
 
-        // Queued first at the same priority, the ordinary event would be delivered first if it were kept.
-        let turn = maneuver("Turn left")
-        let first = await firstDelivered(of: [ordinary("Bench ahead"), turn], by: engine)
-        #expect(first?.id == turn.id)
-
-        let hazard = warning(nil, key: "Step down")
-        let second = await firstDelivered(of: [ordinary("Cafe on your right"), hazard], by: engine)
-        #expect(second?.id == hazard.id)
+        let callPrompt = AnnouncementEvent(
+            category: .system, priority: .high, text: "Call ended.", source: .userInteraction, isCallAnnouncement: true
+        )
+        // Queued first, any of these would be delivered before the prompt if it were kept.
+        let first = await firstDelivered(
+            of: [ordinary("Bench ahead"), maneuver("Turn left"), warning(nil, key: "Step down"), callPrompt], by: engine
+        )
+        #expect(first?.id == callPrompt.id)
     }
 
     // An obstacle warning is said once and goes stale fast; behind a turn it could expire unsaid.

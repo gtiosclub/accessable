@@ -31,6 +31,16 @@ final class AgentControlRegistry {
     /// place while hidden.
     private var frames: [UUID: CGRect] = [:]
     private var nextNumber = 1
+    /// Parts of the screen still loading what they will list (`.agentBusy`).
+    private var busy: Set<UUID> = []
+
+    /// Something on screen is still loading, so its controls aren't all there yet: the agent
+    /// waits for it rather than telling the user, say, that no volunteers are online.
+    var isBusy: Bool { !busy.isEmpty }
+
+    func setBusy(_ token: UUID, _ isBusy: Bool) {
+        if isBusy { busy.insert(token) } else { busy.remove(token) }
+    }
 
     /// Adds the control, or updates it in place (keeping its id) if it is already registered.
     /// `control.id` is ignored: the registry assigns ids.

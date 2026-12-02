@@ -28,6 +28,8 @@ final class VoiceAgentViewModel {
         case confirming(String)
         /// Another screen's push-to-talk microphone is in use.
         case pausedForDictation
+        /// A volunteer video call has the microphone; listening resumes when it ends.
+        case pausedForCall
         case unavailable(String)
     }
 
@@ -52,6 +54,7 @@ final class VoiceAgentViewModel {
     @ObservationIgnored private var isAppActive = true
     @ObservationIgnored private var hasStarted = false
     @ObservationIgnored private var keyObserver: NSObjectProtocol?
+    @ObservationIgnored private var retry: Task<Void, Never>?
 
     private struct PendingConfirmation {
         let toolUseID: String
@@ -71,8 +74,12 @@ final class VoiceAgentViewModel {
     private static let conversationLifetime: TimeInterval = 5 * 60
     private static let maxConversationMessages = 40
     private static let maxToolRounds = 8
+    /// How soon a microphone that failed to start is tried again.
+    private static let retryDelay: Duration = .seconds(3)
     /// Time for a pushed screen to appear and register its controls before the agent looks again.
     private static let settleDelay: Duration = .milliseconds(700)
+    /// How much longer a screen that is still loading (`AgentControlRegistry.isBusy`) is waited for.
+    private static let loadingWait: Duration = .seconds(6)
 
     init(services: AppServices, router: AppRouter, registry: AgentControlRegistry, defaults: UserDefaults = .standard) {
         self.services = services
@@ -91,9 +98,15 @@ final class VoiceAgentViewModel {
         hasStarted = true
         listener.onPartial = { [weak self] text in self?.heard(text) }
         listener.onUtterance = { [weak self] text in self?.received(text) }
-        listener.onStopped = { [weak self] error in self?.status = .unavailable(error.spokenMessage) }
+        listener.onStopped = { [weak self] error in
+            self?.status = .unavailable(error.spokenMessage)
+            if error == .audioUnavailable { self?.retryListeningSoon() }
+        }
         AudioSessionCoordinator.shared.onDictationChange = { [weak self] isDictating in
             self?.dictationChanged(isDictating)
+        }
+        AudioSessionCoordinator.shared.onCallChange = { [weak self] isInCall in
+            self?.callChanged(isInCall)
         }
         keyObserver = NotificationCenter.default.addObserver(
             forName: ClaudeAPIKeyStore.didChange, object: nil, queue: .main
@@ -123,9 +136,13 @@ final class VoiceAgentViewModel {
         await refreshListening()
     }
 
-    /// Starts or stops the microphone to match the key, mute, dictation and app state.
+    /// Starts or stops the microphone to match the key, mute, dictation, call and app state.
     func refreshListening() async {
-        guard ClaudeAPIKeyStore.current != nil, !isMuted, !AudioSessionCoordinator.shared.isDictating, isAppActive else {
+        let audio = AudioSessionCoordinator.shared
+        guard ClaudeAPIKeyStore.current != nil, !isMuted, !audio.isDictating, !audio.isInCall, isAppActive else {
+            if listener.isRunning {
+                log.notice("Microphone off: muted \(self.isMuted), dictating \(audio.isDictating), call \(audio.isInCall), active \(self.isAppActive)")
+            }
             listener.stop()
             settleStatus()
             return
@@ -139,16 +156,36 @@ final class VoiceAgentViewModel {
             try await listener.start()
         } catch let error as ContinuousSpeechListener.StartError {
             status = .unavailable(error.spokenMessage)
+            // The microphone can be briefly unavailable (just after another app or dictation let
+            // it go, or while the app is still coming to the front). Permission problems wait for
+            // the user instead.
+            if error == .audioUnavailable || error == .recognizerUnavailable { retryListeningSoon() }
             return
         } catch {
             status = .unavailable("The voice assistant couldn't start.")
+            retryListeningSoon()
             return
         }
-        // Muted, backgrounded or interrupted while asking for permission.
-        if isMuted || !isAppActive || AudioSessionCoordinator.shared.isDictating {
+        // Muted, backgrounded, or interrupted by dictation or a call while asking for permission.
+        if isMuted || !isAppActive || audio.isDictating || audio.isInCall {
             listener.stop()
+        } else {
+            log.notice("Microphone on, listening")
         }
         settleStatus()
+    }
+
+    /// Tries the microphone again shortly. Without this a single failed start (the app not quite
+    /// in front yet, the session busy for a moment) left the agent deaf until the app went to the
+    /// background and back, which on a walking trip nobody does.
+    private func retryListeningSoon() {
+        guard retry == nil else { return }
+        retry = Task { [weak self] in
+            try? await Task.sleep(for: Self.retryDelay)
+            guard !Task.isCancelled, let self else { return }
+            retry = nil
+            await refreshListening()
+        }
     }
 
     // MARK: - Hearing
@@ -160,7 +197,9 @@ final class VoiceAgentViewModel {
 
     private func received(_ utterance: String) {
         log.debug("Heard: \(utterance, privacy: .private)")
+        log.notice("Utterance of \(utterance.count) characters on \(self.screenName, privacy: .public)")
         if work != nil {
+            log.notice("Utterance ignored: still working on the last request")
             // Only "stop" / "cancel" gets through while a request is running.
             if ConfirmationReply(utterance) == .no {
                 work?.cancel()
@@ -196,11 +235,33 @@ final class VoiceAgentViewModel {
         }
     }
 
+    /// A volunteer call took the microphone, or gave it back. Nothing said during the call is
+    /// for the agent: it stops before LiveKit sets up the audio, drops whatever it was doing (a
+    /// question it was waiting on can't be answered now), and listens again once the call ends.
+    private func callChanged(_ isInCall: Bool) {
+        if isInCall {
+            // Synchronously, before LiveKit configures the audio session.
+            listener.stop()
+            work?.cancel()
+            work = nil
+            workID += 1
+            resetConversation()
+            status = .pausedForCall
+        } else {
+            Task { [weak self] in
+                try? await Task.sleep(for: .milliseconds(300))
+                await self?.refreshListening()
+            }
+        }
+    }
+
     private func settleStatus() {
         if ClaudeAPIKeyStore.current == nil {
             status = .needsKey
         } else if isMuted {
             status = .muted
+        } else if AudioSessionCoordinator.shared.isInCall {
+            status = .pausedForCall
         } else if AudioSessionCoordinator.shared.isDictating {
             status = .pausedForDictation
         } else if let pending {
@@ -324,6 +385,7 @@ final class VoiceAgentViewModel {
                 results.append(toolResult(call.id, "Not done: an earlier action is waiting for the user's confirmation.", isError: true))
                 continue
             }
+            log.notice("Tool \(call.name, privacy: .public) on \(self.screenName, privacy: .public)")
             switch AgentAction.parse(name: call.name, input: call.input) {
             case .failure(let error):
                 results.append(toolResult(call.id, error.message, isError: true))
@@ -468,6 +530,11 @@ final class VoiceAgentViewModel {
 
     private func screenAfterAction() async -> String {
         try? await Task.sleep(for: Self.settleDelay)
+        // A screen still loading its list (Call Help's volunteers) gets a few seconds more.
+        let deadline = ContinuousClock.now + Self.loadingWait
+        while registry.isBusy, ContinuousClock.now < deadline, !Task.isCancelled {
+            try? await Task.sleep(for: .milliseconds(200))
+        }
         return "Done. \(screenDescription())"
     }
 
@@ -475,6 +542,7 @@ final class VoiceAgentViewModel {
     private func screenDescription() -> String {
         let controls = registry.snapshot()
         var text = "Screen: \(screenName)."
+        if registry.isBusy { text += " Still loading, so more controls may appear." }
         if controls.isEmpty {
             text += " There are no controls listed on this screen."
         } else {

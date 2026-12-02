@@ -29,11 +29,13 @@ final class CallerSettings: Sendable {
 
 /// Pure policy used at submission, repeat and delivery, so queued alerts obey the latest setting.
 enum CallAnnouncementPolicy {
+    /// During a call the volunteer is the one guiding, so only the call's own prompts ("Call
+    /// ended", failures) are said. Directions, camera warnings (the camera is the volunteer's
+    /// anyway) and everything else are dropped, vibrations included, and the trip's guidance picks
+    /// up again once the call ends. `criticalObstacleAlerts` is no longer an exception.
     static func allows(_ event: AnnouncementEvent, duringCall: Bool, preferences: CallerPreferences) -> Bool {
         guard duringCall else { return true }
-        if event.isCallAnnouncement || event.category == .maneuver { return true }
-        if event.category == .hazard && event.priority == .critical { return preferences.criticalObstacleAlerts }
-        return event.priority == .critical
+        return event.isCallAnnouncement
     }
 
     /// Call prompts and in-call guidance are quieter so they don't drown out the volunteer;

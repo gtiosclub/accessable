@@ -33,6 +33,9 @@ final class SpeechDictation {
 
     func start() async {
         guard !isRecording else { return }
+        // A volunteer call owns the microphone; switching the session to .record would cut the
+        // volunteer off. Nothing is said: the screen that asked (a trip's report question) is muted too.
+        guard !AudioSessionCoordinator.shared.isInCall else { return }
         errorMessage = nil
         wasCancelled = false
 

@@ -185,3 +185,26 @@ private struct AgentControlModifier: ViewModifier {
         }
     }
 }
+
+extension View {
+    /// Tells the voice agent this part of the screen is still loading what it will list, such as
+    /// the volunteers on Call Help, so it waits for the controls instead of reading a half-built
+    /// screen.
+    func agentBusy(_ isBusy: Bool) -> some View {
+        modifier(AgentBusyModifier(isBusy: isBusy))
+    }
+}
+
+private struct AgentBusyModifier: ViewModifier {
+    let isBusy: Bool
+
+    @Environment(\.agentRegistry) private var registry
+    @State private var token = UUID()
+
+    func body(content: Content) -> some View {
+        content
+            .onAppear { registry?.setBusy(token, isBusy) }
+            .onChange(of: isBusy) { registry?.setBusy(token, isBusy) }
+            .onDisappear { registry?.setBusy(token, false) }
+    }
+}

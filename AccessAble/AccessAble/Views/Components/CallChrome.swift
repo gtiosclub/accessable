@@ -249,6 +249,8 @@ struct CallControlsColumn<Controls: View>: View {
             .accessibilityLabel(isFolded ? "Show call controls" : "Hide call controls")
             if !isFolded { controls }
             CallControlButton(systemImage: "phone.down.fill", label: endLabel, hint: endHint, style: .end, action: onEnd)
+                // "Cancel call" while it rings; once connected the agent stops listening.
+                .agentButton(endLabel, hint: endHint, action: onEnd)
         }
     }
 }

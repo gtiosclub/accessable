@@ -65,18 +65,23 @@ struct CallAnnouncementPolicyTests {
         AnnouncementEvent(category: category, priority: priority, text: "fixture", source: .system, isCallAnnouncement: call)
     }
 
-    @Test func disablingObstaclesOnlyFiltersCriticalHazardsDuringCalls() {
-        let prefs = CallerPreferences(criticalObstacleAlerts: false)
-        #expect(!CallAnnouncementPolicy.allows(event(.hazard, .critical), duringCall: true, preferences: prefs))
-        #expect(CallAnnouncementPolicy.allows(event(.hazard, .critical), duringCall: false, preferences: prefs))
-        #expect(CallAnnouncementPolicy.allows(event(.system, .critical), duringCall: true, preferences: prefs))
-        #expect(CallAnnouncementPolicy.allows(event(.maneuver, .high), duringCall: true, preferences: prefs))
+    /// The volunteer is talking: directions, camera warnings, even critical ones, and everything
+    /// else are muted; only the call's own prompts are said.
+    @Test func onlyCallPromptsAreSaidDuringACall() {
+        for prefs in [CallerPreferences(), CallerPreferences(criticalObstacleAlerts: true)] {
+            #expect(!CallAnnouncementPolicy.allows(event(.maneuver, .high), duringCall: true, preferences: prefs))
+            #expect(!CallAnnouncementPolicy.allows(event(.hazard, .critical), duringCall: true, preferences: prefs))
+            #expect(!CallAnnouncementPolicy.allows(event(.system, .critical), duringCall: true, preferences: prefs))
+            #expect(!CallAnnouncementPolicy.allows(event(.ambient, .normal), duringCall: true, preferences: prefs))
+            #expect(CallAnnouncementPolicy.allows(event(.system, .high, call: true), duringCall: true, preferences: prefs))
+        }
     }
 
-    @Test func defaultsAllowCriticalHazardsButSuppressAmbientDuringCalls() {
-        #expect(CallAnnouncementPolicy.allows(event(.hazard, .critical), duringCall: true, preferences: CallerPreferences()))
-        #expect(!CallAnnouncementPolicy.allows(event(.ambient, .normal), duringCall: true, preferences: CallerPreferences()))
-        #expect(CallAnnouncementPolicy.allows(event(.system, .high, call: true), duringCall: true, preferences: CallerPreferences()))
+    @Test func everythingIsSaidOutsideACall() {
+        let prefs = CallerPreferences(criticalObstacleAlerts: false)
+        #expect(CallAnnouncementPolicy.allows(event(.hazard, .critical), duringCall: false, preferences: prefs))
+        #expect(CallAnnouncementPolicy.allows(event(.maneuver, .high), duringCall: false, preferences: prefs))
+        #expect(CallAnnouncementPolicy.allows(event(.ambient, .normal), duringCall: false, preferences: prefs))
     }
 
     @Test func volumeAffectsCallPromptsAndInCallEventsButNotOrdinaryGuidance() {

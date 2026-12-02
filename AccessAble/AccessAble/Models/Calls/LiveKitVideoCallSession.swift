@@ -92,6 +92,9 @@ final class LiveKitVideoCallSession: VideoCallSession {
             try checkJoin(generation)
             if isCaller { try await requestPermission(.video) }
             try checkJoin(generation)
+            // The voice agent lets go of the microphone, and app speech stops reconfiguring
+            // the session, before LiveKit sets it up.
+            AudioSessionCoordinator.shared.callWillStart()
             configureAudio()
             // Camera rule: AR lets go of the camera before LiveKit takes it.
             if isCaller { cameraToken = try pauseCamera() }
@@ -151,6 +154,7 @@ final class LiveKitVideoCallSession: VideoCallSession {
         try? setTorch(false)
         // Disconnecting stops LiveKit's camera and microphone.
         if let room { await room.disconnect() }
+        AudioSessionCoordinator.shared.callDidEnd()
         room = nil
         hangUpListener = nil
         cameraTrack = nil

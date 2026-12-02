@@ -106,8 +106,48 @@ struct AgentControlRegistryTests {
         #expect(registry.handlers(id: "c1") == nil)
     }
 
+    /// Call Help's volunteers load after the screen opens; the agent waits while any part of the
+    /// screen says it is still loading.
+    @Test
+    func busyUntilEveryLoadingPartIsDone() {
+        let registry = AgentControlRegistry()
+        let list = UUID()
+        let profile = UUID()
+        #expect(!registry.isBusy)
+        registry.setBusy(list, true)
+        registry.setBusy(profile, true)
+        registry.setBusy(list, false)
+        #expect(registry.isBusy)
+        registry.setBusy(profile, false)
+        #expect(!registry.isBusy)
+    }
+
     private func control(_ label: String, isEnabled: Bool = true) -> AgentControl {
         AgentControl(id: "", kind: .button, label: label, isEnabled: isEnabled)
+    }
+}
+
+/// A volunteer call owns the audio session: the agent is told to stop listening once, before
+/// LiveKit sets it up, and told again once the call has hung up.
+@MainActor
+@Suite(.serialized)
+struct CallAudioTests {
+    @Test
+    func aCallPausesTheAgentOnceAndGivesTheMicrophoneBack() {
+        let audio = AudioSessionCoordinator.shared
+        let previous = audio.onCallChange
+        defer { audio.onCallChange = previous }
+        var changes: [Bool] = []
+        audio.onCallChange = { changes.append($0) }
+
+        audio.callWillStart()
+        #expect(audio.isInCall)
+        audio.callWillStart()
+        audio.callDidEnd()
+        #expect(!audio.isInCall)
+        // A join that failed before the call started cleans up too; that says nothing.
+        audio.callDidEnd()
+        #expect(changes == [true, false])
     }
 }
 

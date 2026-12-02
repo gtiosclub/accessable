@@ -39,9 +39,18 @@ enum VoiceAgentTools {
         talking to someone else. When the text doesn't sound like a request to you, call no tools and \
         reply with nothing at all.
 
-        Some actions, such as calling a volunteer, ending a trip, or changing a setting, need the \
-        user's confirmation. The app asks the user itself before doing them, and the tool result \
-        tells you whether they said yes. Don't ask for confirmation yourself.
+        When the user says "call help" or asks for a volunteer, open Call Help: press the Call Help \
+        button if the screen has one (a walking trip does, and keeps going underneath), otherwise \
+        navigate to call_help. Then tell them who is available, from the Video call buttons, and ask \
+        who to call, for example "Sam and Priya are available. Who should I call?" When they pick \
+        someone, press that person's Video call button. If no Video call buttons are listed, say no \
+        volunteers are online right now; saved volunteers and past calls are under the History tab. \
+        If a "Before your first call" screen comes up, the app reads it out itself; press I \
+        understand only when the user agrees. Once a call is connected you hear nothing until it ends.
+
+        Some actions, such as ending a trip or changing a setting, need the user's confirmation. The \
+        app asks the user itself before doing them, and the tool result tells you whether they said \
+        yes. Don't ask for confirmation yourself.
         """
 
     /// Tool definitions in Messages API form. `strict` guarantees the inputs match the schema.
@@ -83,7 +92,7 @@ enum VoiceAgentTools {
         tool(
             navigate,
             "Go to another part of the app without pressing a control: back one screen, home, place "
-                + "search, settings, call help (volunteers), or the camera guidance screen.",
+                + "search, settings, call help (the volunteers who can be video called), or the camera guidance screen.",
             properties: [
                 "destination": [
                     "type": "string",

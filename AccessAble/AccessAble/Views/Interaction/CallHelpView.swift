@@ -48,6 +48,9 @@ struct CallHelpView: View {
             .padding(.bottom, 32)
         }
         .scrollDismissesKeyboard(.interactively)
+        // Until the volunteers are in (or loading failed), the voice agent waits rather than
+        // saying nobody is online.
+        .agentBusy(model.map { !$0.hasLoadedVolunteers && $0.errorMessage == nil } ?? true)
         .background(Color.black.ignoresSafeArea())
         .toolbar(.hidden, for: .navigationBar)
         .accessibilityAction(.escape) { router.pop() }

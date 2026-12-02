@@ -4,33 +4,38 @@ import Testing
 
 @MainActor
 struct CallAnnouncementIntegrationTests {
-    @Test func engineUsesLivePreferencesAndRepeatCannotBypassDisabledObstacles() async throws {
+    /// During a call nothing but the call's prompts gets through, whatever the obstacle setting
+    /// says, and repeating the last announcement can't bring a muted one back. After the call,
+    /// guidance is delivered again.
+    @Test func duringACallOnlyCallPromptsGetThroughAndRepeatCannotBypassIt() async throws {
         let settings = CallerSettings()
-        settings.preferences.criticalObstacleAlerts = false
+        settings.preferences.criticalObstacleAlerts = true
         let engine = AnnouncementEngine(speech: SpeechOutput(), haptics: CallPolicyTestHaptics(), callSettings: settings)
         var profile = GuidanceProfile.blind
         profile.channels = [.haptics]
         await engine.updateProfile(profile)
+
+        // Before the call, a turn is said, so it is the one repeat would bring back.
+        let before = engine.deliveredEvents()
+        let turn = AnnouncementEvent(category: .maneuver, priority: .high, text: "turn", source: .navigation)
+        await engine.submit(turn)
+        #expect(try await first(before).id == turn.id)
+
         await engine.setInCall(true)
-        let firstStream = engine.deliveredEvents()
-        await engine.submit(warning("off"))
-        let maneuver = AnnouncementEvent(category: .maneuver, priority: .high, text: "turn", source: .navigation)
-        await engine.submit(maneuver)
-        #expect(try await first(firstStream).id == maneuver.id)
-
-        settings.preferences.criticalObstacleAlerts = true
-        let secondStream = engine.deliveredEvents()
-        let enabled = warning("on")
-        await engine.submit(enabled)
-        #expect(try await first(secondStream).id == enabled.id)
-
-        settings.preferences.criticalObstacleAlerts = false
-        let thirdStream = engine.deliveredEvents()
+        let during = engine.deliveredEvents()
+        await engine.submit(warning("on"))
+        await engine.submit(AnnouncementEvent(category: .maneuver, priority: .high, text: "another turn", source: .navigation))
         await engine.repeatLast()
-        let next = AnnouncementEvent(category: .maneuver, priority: .high, text: "another turn", source: .navigation)
-        await engine.submit(next)
-        #expect(try await first(thirdStream).id == next.id)
+        let prompt = AnnouncementEvent(category: .system, priority: .high, text: "Call ended.", source: .userInteraction,
+                                       isCallAnnouncement: true)
+        await engine.submit(prompt)
+        #expect(try await first(during).id == prompt.id)
+
         await engine.setInCall(false)
+        let after = engine.deliveredEvents()
+        let next = AnnouncementEvent(category: .maneuver, priority: .high, text: "a third turn", source: .navigation)
+        await engine.submit(next)
+        #expect(try await first(after).id == next.id)
         await engine.pause()
     }
 

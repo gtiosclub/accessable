@@ -10,6 +10,9 @@ import AVFoundation
 /// - Push-to-talk dictation (`SpeechDictation`) takes the microphone over: the agent stops
 ///   listening until it ends.
 /// - While the app is speaking, the agent ignores the microphone so it doesn't hear itself.
+/// - A volunteer video call owns the session: LiveKit sets it up for voice chat, the agent
+///   stops listening, and speech (the trip's directions, the call's own progress) plays through
+///   the call's session as it is, never switching it or turning it off.
 @MainActor
 final class AudioSessionCoordinator {
     static let shared = AudioSessionCoordinator()
@@ -17,6 +20,8 @@ final class AudioSessionCoordinator {
     /// True while the voice agent holds the microphone open.
     private(set) var keepsMicrophoneOpen = false
     private(set) var isDictating = false
+    /// True from just before a video call sets up audio until it has hung up.
+    private(set) var isInCall = false
     private var speakingCount = 0
 
     var isSpeaking: Bool { speakingCount > 0 }
@@ -25,12 +30,17 @@ final class AudioSessionCoordinator {
     var onSpeakingChange: ((Bool) -> Void)?
     /// The voice agent: called when push-to-talk dictation starts or ends.
     var onDictationChange: ((Bool) -> Void)?
+    /// The voice agent: called when a video call starts or ends.
+    var onCallChange: ((Bool) -> Void)?
 
     private init() {}
 
     // MARK: - Playback (SpeechOutput, SteeringTones)
 
     func activateForPlayback() {
+        // `.playback` would cut the call's microphone off, and the listening category would
+        // undo its voice-chat mode (echo cancellation, Bluetooth headset microphones).
+        guard !isInCall else { return }
         let session = AVAudioSession.sharedInstance()
         if keepsMicrophoneOpen {
             setListeningCategory(on: session)
@@ -45,7 +55,7 @@ final class AudioSessionCoordinator {
     /// Lets other apps' audio come back once speech is done, unless the microphone is in use. Never while the app
     /// is speaking: iOS stops the sentence, and it is never reported finished.
     func deactivateAfterPlayback() {
-        guard !keepsMicrophoneOpen, !isDictating, !isSpeaking else { return }
+        guard !keepsMicrophoneOpen, !isDictating, !isInCall, !isSpeaking else { return }
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
 
@@ -72,7 +82,7 @@ final class AudioSessionCoordinator {
     func endListening() {
         guard keepsMicrophoneOpen else { return }
         keepsMicrophoneOpen = false
-        guard !isDictating, !isSpeaking else { return }
+        guard !isDictating, !isInCall, !isSpeaking else { return }
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
 
@@ -89,6 +99,24 @@ final class AudioSessionCoordinator {
         guard isDictating else { return }
         isDictating = false
         onDictationChange?(false)
+    }
+
+    // MARK: - Volunteer video calls (LiveKitVideoCallSession)
+
+    /// Call before LiveKit configures the session. The agent stops listening synchronously, so
+    /// the conversation with the volunteer is never sent to it and its microphone never
+    /// competes with the call's.
+    func callWillStart() {
+        guard !isInCall else { return }
+        isInCall = true
+        onCallChange?(true)
+    }
+
+    /// Call once the call has hung up and LiveKit has let go of the microphone.
+    func callDidEnd() {
+        guard isInCall else { return }
+        isInCall = false
+        onCallChange?(false)
     }
 
     /// Mixes with other audio rather than ducking it: the microphone is open for long

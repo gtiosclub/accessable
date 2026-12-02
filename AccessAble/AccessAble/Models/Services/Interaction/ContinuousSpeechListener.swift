@@ -196,6 +196,7 @@ final class ContinuousSpeechListener {
             let held = heldTranscript.trimmingCharacters(in: .punctuationCharacters.union(.whitespaces))
             let full = held.isEmpty ? text : "\(held) \(text)"
             if full != transcript {
+                if transcript.isEmpty { log.notice("Hearing words") }
                 transcript = full
                 onPartial?(full)
                 scheduleEndOfUtterance()
@@ -263,6 +264,9 @@ final class ContinuousSpeechListener {
             guard !Task.isCancelled, let self else { return }
             resume = nil
             beginRecognition()
+            // Words kept through the app's speech: if the user had already finished, the usual
+            // pause ends the utterance; if not, new words push it back as they come.
+            if !transcript.isEmpty, endOfUtterance == nil { scheduleEndOfUtterance() }
         }
     }
 
@@ -272,8 +276,16 @@ final class ContinuousSpeechListener {
         guard isRunning else { return }
         if isSpeaking {
             isHeldForSpeech = true
+            // Keep what the user has said so far. On a trip the app speaks often, and a direction
+            // starting halfway through "call help" mustn't throw the words away. Nothing is heard
+            // while it speaks (the microphone's buffers are dropped), so its own voice never gets in.
+            let said = transcript
             endRecognition()
+            heldTranscript = said
+            transcript = said
+            log.notice("Paused while the app speaks; kept \(said.count) characters already heard")
         } else {
+            log.notice("App finished speaking; listening again")
             isHeldForSpeech = false
             // Let the tail of the speech die away first.
             resumeRecognition(after: .milliseconds(300))

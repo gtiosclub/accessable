@@ -87,10 +87,15 @@ struct CallConsentView: View {
                     detail: "You can hang up at any time. After the call, you can report a concern or block the volunteer from matching with you again."
                 )
 
+                // Voice users are told to choose one of these, so the agent can press them; agreeing
+                // by voice always asks first, so a misheard word is never taken as consent.
                 AccessibleActionButton(title: "I understand", systemImage: "checkmark",
                                        hint: "Agrees and starts calling a volunteer", action: onAgree)
+                    .agentButton("I understand", hint: "Agrees and starts calling a volunteer",
+                                 needsConfirmation: true, action: onAgree)
                 AccessibleActionButton(title: "Not now", systemImage: "xmark",
                                        hint: "Goes back without calling", action: onCancel)
+                    .agentButton("Not now", hint: "Goes back without calling", action: onCancel)
             }
             .padding(24)
         }

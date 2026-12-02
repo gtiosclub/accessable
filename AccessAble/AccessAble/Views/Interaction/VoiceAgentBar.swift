@@ -72,7 +72,7 @@ struct VoiceAgentCaption: View {
         case .muted: "Voice assistant muted. Tap the mic to listen."
         case .starting: "Starting voice assistant…"
         case .needsKey: nil
-        case .pausedForDictation: nil
+        case .pausedForDictation, .pausedForCall: nil
         }
     }
 }
