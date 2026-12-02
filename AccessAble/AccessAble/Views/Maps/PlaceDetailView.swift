@@ -161,6 +161,10 @@ struct PlaceDetailView: View {
         .accessibilityLabel(saved.label.map { "Saved as \($0)" } ?? "Saved place")
         .accessibilityHint("Opens rename dialog. Use actions to rename or delete.")
         .accessibilityAddTraits(.isButton)
+        .agentButton("Rename saved place", hint: saved.label.map { "saved as \($0)" }) {
+            renameLabel = saved.label ?? saved.name
+            showsRenameAlert = true
+        }
         .accessibilityAction(named: "Rename") {
             renameLabel = saved.label ?? saved.name
             showsRenameAlert = true
@@ -263,6 +267,9 @@ struct RoutePreview: View {
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel(isExpanded ? "Show fewer steps" : (remaining == 1 ? "Show 1 more step" : "Show \(remaining) more steps"))
+                        .agentButton(isExpanded ? "Show fewer steps" : (remaining == 1 ? "Show 1 more step" : "Show \(remaining) more steps")) {
+                            withAnimation(.easeInOut(duration: 0.2)) { isExpanded.toggle() }
+                        }
                     }
                 }
                 .font(.subheadline)

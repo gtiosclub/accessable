@@ -293,6 +293,13 @@ struct CampusMap: View {
         .padding(.top, 8)
         .accessibilityLabel(text)
         .accessibilityHint("Opens this place")
+        .agentButton(text, hint: "place picked on the map; opens it") {
+            selectedPlace = nil
+            onOpenPlace?(Destination(
+                name: name,
+                coordinate: GeoCoordinate(latitude: feature.coordinate.latitude, longitude: feature.coordinate.longitude)
+            ))
+        }
     }
 
     /// "MKPOICategoryPublicTransport" → "Public Transport".

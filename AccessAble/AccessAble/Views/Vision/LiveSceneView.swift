@@ -274,6 +274,11 @@ struct LiveSceneView: View {
         .padding(6)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
         .accessibilityHint("Walk warns about obstacles. Find takes you somewhere. Read reads signs aloud. Describe tells you what is around you.")
+        .agentChoice("Mode", options: LiveMode.allCases.map(\.title), selected: viewModel.mode.title) { title in
+            guard let mode = LiveMode.allCases.first(where: { $0.title == title }) else { return }
+            Haptics.play(.selection)
+            viewModel.mode = mode
+        }
     }
 
     /// What each mode can do, plus the alert settings.
@@ -375,11 +380,13 @@ struct LiveSceneView: View {
                     Button("New conversation", systemImage: "arrow.counterclockwise") {
                         viewModel.newConversation()
                     }
+                    .agentButton("New conversation") { viewModel.newConversation() }
                     .disabled(turns.isEmpty && !viewModel.isAsking)
                     Spacer()
                     Button("Type instead", systemImage: "keyboard") {
                         asksQuestion = true
                     }
+                    .agentButton("Type instead") { asksQuestion = true }
                 }
                 .font(.subheadline)
                 .buttonStyle(.borderless)
@@ -417,6 +424,10 @@ struct LiveSceneView: View {
         }
         .buttonStyle(.borderedProminent)
         .tint(tint)
+        .agentButton(title) {
+            Haptics.play(.selection)
+            action()
+        }
     }
 
     /// The danger bar and warning distance (saved in the profile, so trips use them too).

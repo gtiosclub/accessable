@@ -39,6 +39,7 @@ where Tab.RawValue == String, Tab.AllCases: RandomAccessCollection {
                 .buttonStyle(.plain)
                 .accessibilityAddTraits(isSelected ? [.isSelected, .isButton] : .isButton)
                 .accessibilityHint(hint(tab))
+                .agentButton("\(tab.rawValue) tab", hint: hint(tab), isSelected: isSelected) { selection = tab }
             }
         }
         .padding(4)
@@ -210,6 +211,7 @@ struct CallHelpSearchField: View {
                 .textInputAutocapitalization(.words)
                 .autocorrectionDisabled()
                 .submitLabel(.search)
+                .agentTextField(prompt, text: $text, hint: "filters the list below")
             if text.isEmpty {
                 // The keyboard's dictation key fills this in by voice.
                 Image(systemName: "mic").foregroundStyle(.white).accessibilityHidden(true)
@@ -219,6 +221,7 @@ struct CallHelpSearchField: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Clear search")
+                .agentButton("Clear search") { text = "" }
             }
         }
         .padding(.horizontal, 14)

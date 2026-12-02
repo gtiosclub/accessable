@@ -249,6 +249,9 @@ struct StepsDisclosure: View {
             .buttonStyle(.plain)
             .accessibilityValue(isExpanded ? "Expanded" : "Collapsed")
             .accessibilityHint(isExpanded ? "Hides the steps" : "Shows the steps")
+            .agentButton(isExpanded ? "Hide steps" : "Show steps") {
+                withAnimation(.easeInOut(duration: 0.2)) { isExpanded.toggle() }
+            }
 
             if isExpanded {
                 RouteStepsList(steps: steps)

@@ -188,6 +188,10 @@ struct PlaceSearchView: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(isOrigin ? "Clear starting point" : "Clear search")
+                    .agentButton(isOrigin ? "Clear starting point" : "Clear search") {
+                        text.wrappedValue = ""
+                        search.search()
+                    }
                 }
                 Button {
                     Task { await search.toggleDictation(into: field) }
@@ -227,6 +231,21 @@ struct PlaceSearchView: View {
             }
             .accessibilityLabel(isOrigin ? "From" : "To")
             .accessibilityValue(isOrigin && search.originQuery.isEmpty ? originName : text.wrappedValue)
+            .agentTextField(
+                isOrigin ? "From" : "To",
+                // Focusing the field shows its matches, as when typing by hand.
+                text: Binding(get: { text.wrappedValue }, set: {
+                    text.wrappedValue = $0
+                    focusedField = field
+                }),
+                hint: isOrigin
+                    ? "starting point; empty means My Location, \(search.locationDetail)"
+                    : "destination search; matching places are listed as buttons",
+                onSubmit: {
+                    search.search()
+                    if isOrigin { focusedField = .destination }
+                }
+            )
 
             if isOrigin, focusedField != .origin, search.originQuery.isEmpty {
                 originTag
@@ -302,6 +321,10 @@ struct PlaceSearchView: View {
         .opacity(search.canSwap ? 1 : Theme.dimmedOpacity)
         .accessibilityLabel("Swap starting point and destination")
         .accessibilityHint(search.canSwap ? "" : "Pick a starting point other than My Location first")
+        .agentButton("Swap starting point and destination") {
+            search.swap()
+            focusedField = nil
+        }
     }
 
     /// A thin bar while typing settles, so it is clear the results are about to update.
@@ -346,6 +369,10 @@ struct PlaceSearchView: View {
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("Your location, \(search.locationDetail)")
             .accessibilityAddTraits(search.origin == .myLocation ? [.isButton, .isSelected] : .isButton)
+            .agentButton("Your location", hint: "start from where you are", isSelected: search.origin == .myLocation) {
+                search.chooseOrigin(.myLocation)
+                focusedField = .destination
+            }
 
             sectionTitle(
                 search.originQuery.isEmpty ? "Saved places" : "Matches",
@@ -406,6 +433,13 @@ struct PlaceSearchView: View {
         .accessibilityLabel(item.displayName)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
         .accessibilityHint(isSelected ? "Shows every kind of place" : "Searches for \(item.displayName.lowercased()) near campus")
+        .agentButton(
+            "\(item.displayName) filter",
+            hint: isSelected ? "press to show all places" : "press to show only these",
+            isSelected: isSelected
+        ) {
+            search.category = isSelected ? nil : item
+        }
     }
 
     /// "3 results for Clough" and a removable tag for each active filter.
@@ -455,6 +489,7 @@ struct PlaceSearchView: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Remove filter: \(label)")
+        .agentButton("Remove filter: \(label)", action: remove)
     }
 
     private var resultsList: some View {
@@ -560,6 +595,9 @@ struct PlaceSearchView: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .agentButton(isExpanded.wrappedValue ? "Fewer locations" : "More \(title.lowercased())") {
+                        isExpanded.wrappedValue.toggle()
+                    }
                 }
             }
         }
@@ -636,6 +674,9 @@ struct PlaceSearchView: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .agentButton(isExpanded.wrappedValue ? "Fewer locations" : "More \(title.lowercased())") {
+                        isExpanded.wrappedValue.toggle()
+                    }
                 }
             }
         }
@@ -709,6 +750,11 @@ private struct SuggestionRow: View {
         .accessibilityValue(isResolving ? "Loading details" : "")
         .accessibilityHint("Opens this place")
         .accessibilityAddTraits(.isButton)
+        .agentButton(
+            suggestion.title,
+            hint: [suggestion.subtitle, "search result; opens this place"].filter { !$0.isEmpty }.joined(separator: "; "),
+            action: action
+        )
     }
 
     /// The title with the letters that matched the search lit in cyan.
@@ -774,6 +820,7 @@ private struct SavedPlaceRow: View {
         .accessibilityLabel(accessibilityText)
         .accessibilityHint(hint ?? "Opens saved place details")
         .accessibilityAddTraits(.isButton)
+        .agentButton(place.displayName, hint: agentHint, action: action)
         .accessibilityAction(named: "Rename", onRename)
         .accessibilityAction(named: "Delete", onDelete)
         .contextMenu {
@@ -796,6 +843,11 @@ private struct SavedPlaceRow: View {
         var parts = [place.accessibilitySummary]
         if let distance { parts.append(distance.replacingOccurrences(of: " · ", with: ", ")) }
         return parts.joined(separator: ", ")
+    }
+
+    /// Distance and kind, so the agent can tell "the closest one" from the rest.
+    private var agentHint: String {
+        (["saved place"] + [distance].compactMap { $0 }).joined(separator: ", ")
     }
 }
 
@@ -842,6 +894,7 @@ private struct RecentPlaceRow: View {
         .accessibilityLabel(accessibilityText)
         .accessibilityHint("Opens place details")
         .accessibilityAddTraits(.isButton)
+        .agentButton(place.name, hint: (["recent place"] + [distance].compactMap { $0 }).joined(separator: ", "), action: onTap)
     }
 
     private var highlightedTitle: AttributedString {
