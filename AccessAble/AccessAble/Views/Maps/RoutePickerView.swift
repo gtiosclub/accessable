@@ -33,30 +33,39 @@ struct RoutePickerView: View {
     }
 
     var body: some View {
-        ZStack(alignment: .bottom) {
-            CameraBackdrop()
-            ScrollView {
-                BottomCard {
-                    Text("Destination: \(place.name)")
-                        .font(.subheadline)
-                    switch mode {
-                    case .new: walkingRoute
-                    case .recorded: recordedRoute
+        Group {
+            if mode == .new {
+                RouteMapCardLayout(details: details, origin: origin) { cardContent }
+            } else {
+                ZStack(alignment: .bottom) {
+                    CameraBackdrop()
+                    ScrollView {
+                        BottomCard { cardContent }
+                            .foregroundStyle(.white)
                     }
-                    AgentButton("Back") { router.pop() }
-                        .buttonStyle(.plain)
-                        .font(.subheadline)
-                        .frame(maxWidth: .infinity, minHeight: AccessibilityMetrics.minimumTapTarget)
+                    .defaultScrollAnchor(.bottom)
+                    .scrollBounceBehavior(.basedOnSize)
+                    .blackToBottomEdge()
                 }
-                .foregroundStyle(.white)
             }
-            .defaultScrollAnchor(.bottom)
-            .scrollBounceBehavior(.basedOnSize)
-            .blackToBottomEdge()
         }
         .toolbar(.hidden, for: .navigationBar)
         .accessibilityAction(.escape) { router.pop() }
         .modifier(RealRouteModifier(details: details, isActive: mode == .new))
+    }
+
+    @ViewBuilder
+    private var cardContent: some View {
+        Text("Destination: \(place.name)")
+            .font(.subheadline)
+        switch mode {
+        case .new: walkingRoute
+        case .recorded: recordedRoute
+        }
+        AgentButton("Back") { router.pop() }
+            .buttonStyle(.plain)
+            .font(.subheadline)
+            .frame(maxWidth: .infinity, minHeight: AccessibilityMetrics.minimumTapTarget)
     }
 
     // MARK: - New: the real route

@@ -79,11 +79,10 @@ struct SettingsView: View {
                     voiceAssistantCard
                 }
 
+                RoutePreferencesSection(store: app.services.routePreferences)
+
                 SettingsSection("Advanced") {
                     SettingsGroup {
-                        SettingsLinkRow("Route Preferences", hint: "Stairs, hills, lighting and walking speed for your routes") {
-                            RoutePreferencesView(store: app.services.routePreferences)
-                        }
                         SettingsLinkRow("Developer Tools", hint: "Camera guidance, live detection, and trip screens for testing") {
                             DeveloperToolsView()
                         }

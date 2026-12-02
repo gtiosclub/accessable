@@ -36,6 +36,8 @@ final class DestinationAutocompleter: DestinationSearching {
     /// MapKit bias centre; campus until a fix arrives, then the user (updated every ~1 km).
     private(set) var searchRegion: SearchRegion
     private var lastUserCenter: GeoCoordinate?
+    /// Results looked up for a coordinate, so they can be sorted nearest first.
+    static let maxResolvedResults = 15
 
     convenience init(region: SearchRegion = .georgiaTech, dictionary: CampusNicknameDictionary = .bundled) {
         self.init(dictionary: dictionary, mapKit: LiveMapKitAutocompleter(region: region), region: region)
@@ -154,7 +156,8 @@ final class DestinationAutocompleter: DestinationSearching {
         let enriched = mergedWithCachedCoordinates(mapKitResults)
         results.send(.success(enriched))
 
-        let unresolvedTop = enriched.prefix(SearchResultSpeech.maxSpokenResults).filter { $0.coordinate == nil }
+        // Every result shown needs a place to be sorted by distance; capped to stay under MapKit's request limit.
+        let unresolvedTop = enriched.prefix(Self.maxResolvedResults).filter { $0.coordinate == nil }
         guard !unresolvedTop.isEmpty else { return }
 
         // Cancelled when the results are replaced, so a replaced set never starts its lookups.

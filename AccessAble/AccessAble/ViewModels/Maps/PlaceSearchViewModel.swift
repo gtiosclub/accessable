@@ -101,13 +101,15 @@ final class PlaceSearchViewModel {
     /// Saved places matching the active search text or category, shown ahead of live results.
     var matchingSavedPlaces: [SavedPlace] {
         guard isFiltering else { return [] }
-        return savedPlacesStore.matching(query: settledQuery, category: category)
+        return Self.sortedByDistance(savedPlacesStore.matching(query: settledQuery, category: category),
+                                     from: sortOrigin, coordinate: \.coordinate)
     }
 
     /// Recent places matching the active search text or category.
     var matchingRecentPlaces: [RecentPlace] {
         guard isFiltering else { return [] }
-        return recentPlacesStore.matching(query: settledQuery, category: category)
+        return Self.sortedByDistance(recentPlacesStore.matching(query: settledQuery, category: category),
+                                     from: sortOrigin, coordinate: \.coordinate)
     }
 
     func clearRecents() {
@@ -121,7 +123,38 @@ final class PlaceSearchViewModel {
     /// Typing hasn't paused, or results for what was typed haven't arrived.
     var isSearching: Bool { isSettling || destinationSearch.isSearching }
 
-    var suggestions: [SearchSuggestion] { destinationSearch.suggestions }
+    /// Live results, nearest first. Results whose place isn't known yet follow, in MapKit's order.
+    var suggestions: [SearchSuggestion] {
+        Self.sortedByDistance(destinationSearch.suggestions, from: sortOrigin, coordinate: \.coordinate)
+    }
+
+    /// Where results are measured from for sorting: the picked From place, else the latest fix.
+    /// Unlike the spoken distances, an older fix still sorts; nil leaves results in their own order.
+    private var sortOrigin: GeoCoordinate? {
+        if let place = origin.place {
+            return GeoCoordinate(latitude: place.latitude, longitude: place.longitude)
+        }
+        return location?.coordinate
+    }
+
+    /// `items` nearest `origin` first; ties and items without a coordinate keep their order, the latter last.
+    static func sortedByDistance<Item>(
+        _ items: [Item], from origin: GeoCoordinate?, coordinate: (Item) -> GeoCoordinate?
+    ) -> [Item] {
+        guard let origin else { return items }
+        return items.enumerated()
+            .map { (offset: $0.offset, item: $0.element,
+                    metres: coordinate($0.element).map { GeoMath.distance(from: origin, to: $0) }) }
+            .sorted { a, b in
+                switch (a.metres, b.metres) {
+                case let (x?, y?) where x != y: x < y
+                case (.some, nil): true
+                case (nil, .some): false
+                default: a.offset < b.offset
+                }
+            }
+            .map(\.item)
+    }
     var problem: SearchProblem? { destinationSearch.problem }
     var showsNoResults: Bool {
         isFiltering

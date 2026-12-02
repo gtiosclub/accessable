@@ -53,60 +53,51 @@ struct PlaceDetailView: View {
     }
 
     var body: some View {
-        ZStack(alignment: .bottom) {
-            CameraBackdrop()
-            ScrollView {
-                BottomCard {
-                    if let saved = savedPlace, let label = saved.label {
-                        Label(label, systemImage: "bookmark.fill")
-                            .font(.title2.bold())
-                            .foregroundStyle(Theme.cyan)
-                            .accessibilityAddTraits(.isHeader)
-                        Text(details.destination.name)
-                            .font(.headline)
-                    } else {
-                        Text(details.destination.name)
-                            .font(.title2.bold())
-                            .accessibilityAddTraits(.isHeader)
-                    }
-                    if let address = details.destination.address {
-                        Text(address)
-                            .font(.subheadline.weight(.semibold))
-                    }
-                    Label("From: \(origin?.displayName ?? "My Location")", systemImage: origin == nil ? "location.fill" : "circle.inset.filled")
-                        .font(.subheadline)
-                        .accessibilityLabel("From \(origin?.displayName ?? "my location")")
-                    RoutePreview(details: details, origin: origin)
-                        .padding(.top, 4)
-                    VStack(spacing: 14) {
-                        if place.recordedRouteCount > 0 {
-                            AgentButton("Start Recorded Route") { chooseRoutes(.recorded) }
-                                .buttonStyle(.pill(.primary))
-                        }
-                        AgentButton("Start New Route") { chooseRoutes(.new, planned: details.plannedRoute) }
-                            .buttonStyle(.pill(.primary))
-
-                        if let saved = savedPlace {
-                            savedStatusButton(for: saved)
-                        } else {
-                            AgentButton("Save place") {
-                                saveLabel = ""
-                                showsSaveAlert = true
-                            }
-                            .buttonStyle(.pill(.outline))
-                            .accessibilityHint("Saves this place with an optional label like Home or Class")
-                        }
-
-                        AgentButton("Back") { router.pop() }
-                            .buttonStyle(.pill(.outline))
-                    }
-                    .padding(.top, 8)
-                }
-                .foregroundStyle(.white)
+        RouteMapCardLayout(details: details, origin: origin) {
+            if let saved = savedPlace, let label = saved.label {
+                Label(label, systemImage: "bookmark.fill")
+                    .font(.title2.bold())
+                    .foregroundStyle(Theme.cyan)
+                    .accessibilityAddTraits(.isHeader)
+                Text(details.destination.name)
+                    .font(.headline)
+            } else {
+                Text(details.destination.name)
+                    .font(.title2.bold())
+                    .accessibilityAddTraits(.isHeader)
             }
-            .defaultScrollAnchor(.bottom)
-            .scrollBounceBehavior(.basedOnSize)
-            .blackToBottomEdge()
+            if let address = details.destination.address {
+                Text(address)
+                    .font(.subheadline.weight(.semibold))
+            }
+            Label("From: \(origin?.displayName ?? "My Location")", systemImage: origin == nil ? "location.fill" : "circle.inset.filled")
+                .font(.subheadline)
+                .accessibilityLabel("From \(origin?.displayName ?? "my location")")
+            RoutePreview(details: details, origin: origin)
+                .padding(.top, 4)
+            VStack(spacing: 14) {
+                if place.recordedRouteCount > 0 {
+                    AgentButton("Start Recorded Route") { chooseRoutes(.recorded) }
+                        .buttonStyle(.pill(.primary))
+                }
+                AgentButton("Start New Route") { chooseRoutes(.new, planned: details.plannedRoute) }
+                    .buttonStyle(.pill(.primary))
+
+                if let saved = savedPlace {
+                    savedStatusButton(for: saved)
+                } else {
+                    AgentButton("Save place") {
+                        saveLabel = ""
+                        showsSaveAlert = true
+                    }
+                    .buttonStyle(.pill(.outline))
+                    .accessibilityHint("Saves this place with an optional label like Home or Class")
+                }
+
+                AgentButton("Back") { router.pop() }
+                    .buttonStyle(.pill(.outline))
+            }
+            .padding(.top, 8)
         }
         .toolbar(.hidden, for: .navigationBar)
         .accessibilityAction(.escape) { router.pop() }
@@ -170,6 +161,10 @@ struct PlaceDetailView: View {
         .accessibilityLabel(saved.label.map { "Saved as \($0)" } ?? "Saved place")
         .accessibilityHint("Opens rename dialog. Use actions to rename or delete.")
         .accessibilityAddTraits(.isButton)
+        .agentButton("Rename saved place", hint: saved.label.map { "saved as \($0)" }) {
+            renameLabel = saved.label ?? saved.name
+            showsRenameAlert = true
+        }
         .accessibilityAction(named: "Rename") {
             renameLabel = saved.label ?? saved.name
             showsRenameAlert = true
@@ -272,6 +267,9 @@ struct RoutePreview: View {
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel(isExpanded ? "Show fewer steps" : (remaining == 1 ? "Show 1 more step" : "Show \(remaining) more steps"))
+                        .agentButton(isExpanded ? "Show fewer steps" : (remaining == 1 ? "Show 1 more step" : "Show \(remaining) more steps")) {
+                            withAnimation(.easeInOut(duration: 0.2)) { isExpanded.toggle() }
+                        }
                     }
                 }
                 .font(.subheadline)

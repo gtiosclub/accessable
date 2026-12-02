@@ -31,10 +31,24 @@ struct QuickSettingsSheet: View {
                 segmentedRow("Auto Repeat Announcements", selection: $viewModel.autoRepeat) {
                     ForEach(AutoRepeat.allCases, id: \.self) { Text($0.displayName).tag($0) }
                 }
+                .agentChoice(
+                    "Auto Repeat Announcements",
+                    options: AutoRepeat.allCases.map(\.displayName),
+                    selected: viewModel.autoRepeat.displayName
+                ) { name in
+                    if let value = AutoRepeat.allCases.first(where: { $0.displayName == name }) { viewModel.autoRepeat = value }
+                }
                 segmentedRow("Performance", selection: $viewModel.performanceSetting) {
-                    Text("Automatic").tag(PerformanceModeSetting.automatic)
-                    Text("Best quality").tag(PerformanceModeSetting.normal)
-                    Text("Save battery").tag(PerformanceModeSetting.battery)
+                    ForEach(Self.performanceOptions, id: \.value) { Text($0.name).tag($0.value) }
+                }
+                .agentChoice(
+                    "Performance",
+                    options: Self.performanceOptions.map(\.name),
+                    selected: Self.performanceOptions.first { $0.value == viewModel.performanceSetting }?.name
+                ) { name in
+                    if let option = Self.performanceOptions.first(where: { $0.name == name }) {
+                        viewModel.performanceSetting = option.value
+                    }
                 }
 
                 Text("For everything else, open Settings from the landing page.")
@@ -49,15 +63,20 @@ struct QuickSettingsSheet: View {
         .presentationDragIndicator(.visible)
     }
 
+    private static let performanceOptions: [(name: String, value: PerformanceModeSetting)] = [
+        ("Automatic", .automatic), ("Best quality", .normal), ("Save battery", .battery),
+    ]
+
     private func channelRow(_ title: String, systemImage: String, channel: GuidanceChannels) -> some View {
         Toggle(isOn: channelBinding(channel)) {
             Label(title, systemImage: systemImage)
                 .font(.title3.weight(.semibold))
         }
-        .tint(Theme.cyan)
+        .tint(settingsToggleTint)
         .padding(16)
         .frame(minHeight: AccessibilityMetrics.minimumTapTarget)
         .background(Theme.panel, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .agentToggle(title, isOn: channelBinding(channel))
     }
 
     private func segmentedRow<Value: Hashable, Options: View>(

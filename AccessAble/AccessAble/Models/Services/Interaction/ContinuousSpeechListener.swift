@@ -9,7 +9,7 @@ private let log = Logger(subsystem: "AccessAble", category: "VoiceAgent")
 /// user says once they pause. Recognition stays on the device.
 ///
 /// One recognition task covers one utterance: after a pause it is finished and a fresh one
-/// starts, which also keeps each task well under Speech's per-task time limit. Recognition
+/// starts (if Speech ends a task early, mid-sentence, the words carry over to the next), which also keeps each task well under Speech's per-task time limit. Recognition
 /// is held, and anything half-heard is thrown away, while the app is speaking or VoiceOver is
 /// reading a control, so the agent doesn't act on its own voice.
 @MainActor
@@ -42,7 +42,15 @@ final class ContinuousSpeechListener {
     private(set) var isRunning = false
 
     /// How long a pause ends what the user is saying.
-    private static let endOfUtterancePause: Duration = .milliseconds(1300)
+    private static let endOfUtterancePause: Duration = .milliseconds(1800)
+    /// The pause allowed after a word that leaves the sentence hanging ("take me to…", "um").
+    private static let unfinishedPause: Duration = .milliseconds(3000)
+    /// Last words that mean the user hasn't finished.
+    private static let hangingWords: Set<String> = [
+        "to", "the", "a", "an", "and", "or", "but", "of", "for", "from", "with", "at", "in", "on",
+        "into", "near", "by", "my", "is", "me", "um", "uh", "er", "like", "so", "then", "that",
+        "where", "what", "how", "which", "can", "could", "please",
+    ]
 
     private let audioEngine = AVAudioEngine()
     private let recognizer = SFSpeechRecognizer(locale: Locale.current)
@@ -52,6 +60,9 @@ final class ContinuousSpeechListener {
     /// Bumped whenever a task is dropped, so its late callbacks are ignored.
     private var generation = 0
     private var transcript = ""
+    /// What earlier recognition tasks heard in this same utterance. Speech can end a task on its
+    /// own after a short pause; the words carry over so the user isn't cut off.
+    private var heldTranscript = ""
     private var taskStartedAt = Date.distantPast
     private var endOfUtterance: Task<Void, Never>?
     private var resume: Task<Void, Never>?
@@ -149,7 +160,7 @@ final class ContinuousSpeechListener {
         guard isRunning, !isHeld, task == nil, let recognizer else { return }
         generation += 1
         let generation = generation
-        transcript = ""
+        transcript = heldTranscript
         let request = SFSpeechAudioBufferRecognitionRequest()
         request.shouldReportPartialResults = true
         request.requiresOnDeviceRecognition = true
@@ -169,6 +180,7 @@ final class ContinuousSpeechListener {
         generation += 1
         endOfUtterance?.cancel()
         endOfUtterance = nil
+        heldTranscript = ""
         sink.request = nil
         request?.endAudio()
         request = nil
@@ -179,14 +191,21 @@ final class ContinuousSpeechListener {
 
     private func handleResult(generation: Int, transcript text: String?, isFinal: Bool, didFail: Bool) {
         guard generation == self.generation, isRunning else { return }
-        if let text, !text.isEmpty, text != transcript {
-            transcript = text
-            onPartial?(text)
-            scheduleEndOfUtterance()
+        if let text, !text.isEmpty {
+            // Speech closes a finished task with a full stop; the sentence goes on here.
+            let held = heldTranscript.trimmingCharacters(in: .punctuationCharacters.union(.whitespaces))
+            let full = held.isEmpty ? text : "\(held) \(text)"
+            if full != transcript {
+                transcript = full
+                onPartial?(full)
+                scheduleEndOfUtterance()
+            }
         }
         guard isFinal || didFail else { return }
         if !transcript.isEmpty {
-            finishUtterance()
+            // Speech ended the task, but the user may only be pausing: keep the words and listen
+            // on. The end-of-utterance timer, already running, decides when they're done.
+            continueUtterance()
         } else {
             // Silence long enough for Speech to give up: start listening again.
             endRecognition()
@@ -199,13 +218,35 @@ final class ContinuousSpeechListener {
         }
     }
 
+    /// Starts a fresh recognition task that adds to the words heard so far.
+    private func continueUtterance() {
+        let held = transcript
+        let timer = endOfUtterance
+        endOfUtterance = nil // so endRecognition doesn't cancel it
+        endRecognition()
+        heldTranscript = held
+        transcript = held
+        endOfUtterance = timer
+        if timer == nil { scheduleEndOfUtterance() }
+        beginRecognition()
+    }
+
     private func scheduleEndOfUtterance() {
         endOfUtterance?.cancel()
+        let pause = Self.pause(after: transcript)
         endOfUtterance = Task { [weak self] in
-            try? await Task.sleep(for: Self.endOfUtterancePause)
+            try? await Task.sleep(for: pause)
             guard !Task.isCancelled else { return }
             self?.finishUtterance()
         }
+    }
+
+    /// Longer when the words so far trail off mid-sentence.
+    static func pause(after text: String) -> Duration {
+        let lastWord = text.lowercased()
+            .split(whereSeparator: { !$0.isLetter && $0 != "'" })
+            .last.map(String.init) ?? ""
+        return hangingWords.contains(lastWord) ? unfinishedPause : endOfUtterancePause
     }
 
     private func finishUtterance() {

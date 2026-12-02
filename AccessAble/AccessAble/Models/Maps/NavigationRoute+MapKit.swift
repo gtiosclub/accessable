@@ -5,7 +5,15 @@ extension NavigationRoute {
     /// stay clear of the map's edges. Each side is at least `minimumSpan` metres, so a short route isn't zoomed in
     /// to a single building.
     func cameraRect(margin: Double = 0.2, minimumSpan: Double = 200) -> MKMapRect {
-        let points = coordinates.map { MKMapPoint($0.clCoordinate) }
+        MKMapRect.fitting(coordinates.map(\.clCoordinate), margin: margin, minimumSpan: minimumSpan)
+    }
+}
+
+extension MKMapRect {
+    /// The bounds of `coordinates` grown by `margin` (a fraction of the bounds) on every side; each side at least
+    /// `minimumSpan` metres.
+    static func fitting(_ coordinates: [CLLocationCoordinate2D], margin: Double = 0.2, minimumSpan: Double = 200) -> MKMapRect {
+        let points = coordinates.map { MKMapPoint($0) }
         let minX = points.map(\.x).min() ?? 0
         let maxX = points.map(\.x).max() ?? 0
         let minY = points.map(\.y).min() ?? 0
