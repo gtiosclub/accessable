@@ -6,18 +6,16 @@ extension EnvironmentValues {
 }
 
 /// Owner: User Interaction (3.1). The red Figma "Mute" microphone, wired to the voice assistant:
-/// tapping it starts or stops listening for commands. Without a Claude API key it opens Settings.
+/// tapping it starts or stops listening for commands. Without a Claude API key it says the assistant is unavailable.
 struct VoiceAgentMicButton: View {
     @Environment(\.voiceAgent) private var agent
-    @Environment(AppRouter.self) private var router
 
     var body: some View {
         MicButton(isMuted: agent?.isMuted ?? true, hint: hint) {
             Haptics.play(.selection)
             guard let agent else { return }
             if agent.status == .needsKey {
-                AccessibilityNotification.Announcement("Add a Claude API key in Settings to use the voice assistant").post()
-                router.push(.settings)
+                AccessibilityNotification.Announcement("The voice assistant isn't available").post()
                 return
             }
             Task {
@@ -35,7 +33,7 @@ struct VoiceAgentMicButton: View {
 
     private var hint: LocalizedStringKey {
         guard let agent else { return "" }
-        if agent.status == .needsKey { return "Opens Settings to add a Claude API key" }
+        if agent.status == .needsKey { return "Not available" }
         return agent.isMuted ? "Starts listening for commands" : "Stops listening until you unmute"
     }
 }
@@ -73,7 +71,7 @@ struct VoiceAgentCaption: View {
         case .listening: agent.lastReply ?? "Listening… say a command"
         case .muted: "Voice assistant muted. Tap the mic to listen."
         case .starting: "Starting voice assistant…"
-        case .needsKey: "Tap the mic to add a Claude API key"
+        case .needsKey: nil
         case .pausedForDictation: nil
         }
     }

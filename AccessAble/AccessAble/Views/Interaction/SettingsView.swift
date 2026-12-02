@@ -75,10 +75,6 @@ struct SettingsView: View {
                                  description: described("Choose which type of information the AI Agent outputs when you click on “Describe My Surroundings” button."))
                 }
 
-                SettingsSection("Voice Assistant") {
-                    voiceAssistantCard
-                }
-
                 RoutePreferencesSection(store: app.services.routePreferences)
 
                 SettingsSection("Advanced") {
@@ -166,43 +162,6 @@ struct SettingsView: View {
         .padding(.horizontal, 24)
         .padding(.vertical, 4)
         .background(Color.black.ignoresSafeArea(edges: .top))
-    }
-
-    // MARK: - Voice assistant
-
-    /// The Claude API key the voice assistant needs. Typed by hand only: never by voice.
-    private var voiceAssistantCard: some View {
-        @Bindable var viewModel = viewModel
-        return VStack(alignment: .leading, spacing: 12) {
-            Text(viewModel.hasSavedAPIKey
-                ? "A Claude API key is saved. What you say to the assistant is sent to Anthropic to be understood."
-                : "Add a Claude API key to control the app by voice. What you say to the assistant is sent to Anthropic to be understood.")
-                .font(.callout)
-                .foregroundStyle(Theme.textOffWhite)
-                .fixedSize(horizontal: false, vertical: true)
-            HStack(spacing: 8) {
-                SecureField("Claude API key", text: $viewModel.apiKeyDraft)
-                    .textContentType(.password)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 12)
-                    .frame(minHeight: AccessibilityMetrics.minimumTapTarget)
-                    .background(.black, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    .onSubmit { viewModel.saveAPIKey() }
-                Button("Save") { viewModel.saveAPIKey() }
-                    .buttonStyle(.pill(.primary, size: .compact))
-                    .fixedSize()
-                    .disabled(viewModel.apiKeyDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            }
-            if viewModel.hasSavedAPIKey {
-                Button("Remove Saved Key", role: .destructive) { viewModel.removeAPIKey() }
-                    .buttonStyle(.pill(.destructive, size: .compact))
-            }
-        }
-        .padding(20)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.darkGrey, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
     }
 
     // MARK: - Lists

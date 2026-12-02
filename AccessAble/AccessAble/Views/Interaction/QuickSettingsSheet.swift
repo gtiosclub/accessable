@@ -28,7 +28,7 @@ struct QuickSettingsSheet: View {
                 channelRow("Haptics", systemImage: "iphone.radiowaves.left.and.right", channel: .haptics)
                 channelRow("Speech Sounds", systemImage: "speaker.wave.2.fill", channel: .speech)
                 channelRow("Spatial Audio", systemImage: "airpods", channel: .spatialAudio)
-                segmentedRow("Auto Repeat Announcements", selection: $viewModel.autoRepeat) {
+                segmentedRow("Auto Repeat Announcements", selection: $viewModel.autoRepeat, isMenu: true) {
                     ForEach(AutoRepeat.allCases, id: \.self) { Text($0.displayName).tag($0) }
                 }
                 .agentChoice(
@@ -80,13 +80,20 @@ struct QuickSettingsSheet: View {
     }
 
     private func segmentedRow<Value: Hashable, Options: View>(
-        _ title: String, selection: Binding<Value>, @ViewBuilder options: () -> Options
+        _ title: String, selection: Binding<Value>, isMenu: Bool = false, @ViewBuilder options: () -> Options
     ) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(title).font(.title3.weight(.semibold))
-            Picker(title, selection: selection) { options() }
-                .pickerStyle(.segmented)
-                .labelsHidden()
+            // too many choices to fit side by side go in a menu
+            if isMenu {
+                Picker(title, selection: selection) { options() }
+                    .pickerStyle(.menu)
+                    .labelsHidden()
+            } else {
+                Picker(title, selection: selection) { options() }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+            }
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)

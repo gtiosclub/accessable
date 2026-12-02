@@ -338,8 +338,7 @@ final class TripSessionViewModel {
         }
     }
 
-    /// A bar whose speech was cut off by a warning goes, so the screen never shows what wasn't
-    /// heard. An ordinary announcement cut off is said again, and its bar comes back with it.
+    /// A bar whose speech was cut off by a pause goes, so the screen never shows what wasn't heard.
     private func dropUnheardAnnouncements(from engine: any AnnouncementEngineProtocol) async {
         for await end in engine.finishedEvents() where end.wasInterrupted {
             announcements.removeAll { $0.id == end.id }

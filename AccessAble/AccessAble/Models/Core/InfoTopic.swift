@@ -51,6 +51,9 @@ enum InfoTopic: String, Codable, CaseIterable, Sendable {
 /// waiting for the user to ask again ("repeat").
 enum AutoRepeat: String, Codable, CaseIterable, Sendable {
     case onlyWhenAsked
+    /// For as long as the instruction stands, and sooner when the user stops walking.
+    /// The saved name is from when it was 10 seconds.
+    case everyEightSeconds = "everyTenSeconds"
     case once
     case twice
     case threeTimes
@@ -58,6 +61,7 @@ enum AutoRepeat: String, Codable, CaseIterable, Sendable {
     var displayName: String {
         switch self {
         case .onlyWhenAsked: "Only when I ask"
+        case .everyEightSeconds: "Every 8 seconds"
         case .once: "Once"
         case .twice: "Twice"
         case .threeTimes: "Three times"
@@ -68,6 +72,7 @@ enum AutoRepeat: String, Codable, CaseIterable, Sendable {
     var repeatCount: Int {
         switch self {
         case .onlyWhenAsked: 0
+        case .everyEightSeconds: .max
         case .once: 1
         case .twice: 2
         case .threeTimes: 3

@@ -3755,11 +3755,11 @@ struct TripAutoRepeatTests {
     @Test
     func itSaysTheCurrentInstructionWithAnUpdatedDistance() async throws {
         let harness = try await started(.twice)
-        // 20 s of walking after the start; the repeat lands about 28 m in
+        // 8 s of walking after the start; the repeat lands about 11 m in
         await harness.walk(from: 0, to: 30)
         let events = await harness.engine.waitForCount(2)
         let repeated = events[1]
-        #expect(repeated.text.hasPrefix("In about 70 metres, turn right onto Ferst Drive"))
+        #expect(repeated.text.hasPrefix("In about 90 metres, turn right onto Ferst Drive"))
         #expect(repeated.priority == .normal)
         #expect(repeated.category == .maneuver)
     }
@@ -3776,7 +3776,28 @@ struct TripAutoRepeatTests {
     }
 
     @Test
-    func itIsOffByDefault() async throws {
+    func everyEightSecondsKeepsGoing() async throws {
+        let harness = try await started(.everyEightSeconds)
+        // 35 s of walking on a straight stretch
+        await harness.walk(from: 0, to: 50)
+        let texts = await harness.engine.waitForCount(4).map(\.text)
+        #expect(texts[1...].allSatisfy { $0.contains("turn right onto Ferst Drive") })
+    }
+
+    @Test
+    func standingStillForSevenSecondsSaysTheWayAgain() async throws {
+        let harness = try await started(.everyEightSeconds)
+        await harness.fix(harness.point(20), then: 0)
+        // the watchdog, the repeat and the stop
+        try await harness.waitForSleepers(3)
+        harness.clock.advance(by: 7)
+        let events = await harness.engine.waitForCount(2)
+        #expect(events[1].text.contains("turn right onto Ferst Drive"))
+        #expect(events[1].priority == .high)
+    }
+
+    @Test
+    func itIsSilentWhenOnlyAsked() async throws {
         let harness = try await started(.onlyWhenAsked)
         await harness.walk(from: 0, to: 50)
         #expect(await harness.engine.texts.count == 1)

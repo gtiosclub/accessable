@@ -58,6 +58,8 @@ private struct AccountGateView: View {
     @Environment(AppViewModel.self) private var app
     @State private var session: AccountSessionViewModel
     @State private var signOutError: String?
+    /// A volunteer who has just signed up, who starts on their Profile tab.
+    @State private var newVolunteerID: String?
 
     init(app: AppViewModel) {
         let services = app.services
@@ -77,12 +79,15 @@ private struct AccountGateView: View {
                 SignInView(auth: app.services.auth)
             case .needsProfile(let user):
                 OnboardingView(onSave: { role, name, languages in
+                    newVolunteerID = role == .volunteer ? user.id : nil
                     try await session.saveProfile(role: role, displayName: name, languages: languages)
                 }, onSignOut: { try await session.signOut() })
                 .id(user.id)
             case .ready(let profile):
                 if profile.role == .volunteer {
-                    VolunteerCallHostView(profile: profile, services: app.services, signOut: { try await session.signOut() })
+                    VolunteerCallHostView(profile: profile, services: app.services,
+                                          startsOnProfile: profile.userID == newVolunteerID,
+                                          signOut: { try await session.signOut() })
                         .id(profile.userID)
                 } else if app.hasCompletedOnboarding {
                     MainFlowView().id(profile.userID)

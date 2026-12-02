@@ -4,15 +4,18 @@ import SwiftUI
 struct VolunteerCallHostView: View {
     let profile: UserProfile
     let services: AppServices
+    let startsOnProfile: Bool
     let signOut: () async throws -> Void
     @Environment(\.scenePhase) private var scenePhase
     @State private var model: IncomingCallViewModel
     @State private var settings: VolunteerSettingsViewModel
     @State private var callHelp: VolunteerCallHelpViewModel
 
-    init(profile: UserProfile, services: AppServices, signOut: @escaping () async throws -> Void) {
+    init(profile: UserProfile, services: AppServices, startsOnProfile: Bool = false,
+         signOut: @escaping () async throws -> Void) {
         self.profile = profile
         self.services = services
+        self.startsOnProfile = startsOnProfile
         self.signOut = signOut
         _settings = State(initialValue: VolunteerSettingsViewModel(
             profile: profile, store: services.volunteerSettings, profiles: services.userProfiles,
@@ -37,6 +40,7 @@ struct VolunteerCallHostView: View {
                               listenerError: model.listenerError, retryListening: { model.retryListening() },
                               callMessage: model.message, dismissCallMessage: { model.dismissMessage() },
                               callHelp: callHelp, services: services,
+                              startsOnProfile: startsOnProfile,
                               callCaller: { id, name in model.callCaller(id: id, name: name) })
                 .allowsHitTesting(model.call == nil)
                 .accessibilityHidden(model.call != nil)

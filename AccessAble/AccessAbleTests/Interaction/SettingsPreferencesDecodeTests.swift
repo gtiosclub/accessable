@@ -42,7 +42,7 @@ struct SettingsPreferencesDecodeTests {
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         var oldProfile = try JSONSerialization.jsonObject(with: JSONEncoder().encode(GuidanceProfile.lowVision)) as! [String: Any]
-        for key in ["prioritizedTopics", "unpromptedTopics", "promptedTopics", "autoRepeat"] { oldProfile[key] = nil }
+        for key in ["prioritizedTopics", "unpromptedTopics", "promptedTopics", "directionRepeat"] { oldProfile[key] = nil }
         defaults.set(try JSONSerialization.data(withJSONObject: oldProfile), forKey: "guidanceProfile")
         defaults.set(Data(#"{ "autoRepeat": "twice", "unpromptedTopics": ["directions"], "promptedTopics": ["signsAndText"] }"#.utf8),
                      forKey: "settingsPreferences")

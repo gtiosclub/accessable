@@ -83,6 +83,14 @@ actor TripManager: TripStateProviding {
     private var headingTask: Task<Void, Never>?
     private var reportTask: Task<Void, Never>?
     private var repeatTask: Task<Void, Never>?
+    private var finishedTask: Task<Void, Never>?
+    private var stillTask: Task<Void, Never>?
+    /// Where the user was last seen walking; still within `stillRadius` of it, they have stopped.
+    private var stillAnchor: GeoCoordinate?
+    /// Stopped, and not yet told the way again for this stop.
+    private var isStillPromptDue = false
+    /// The latest instruction submitted, whose end starts the repeats' timers.
+    private var lastInstructionID: UUID?
     private var cueChecks: [Task<Void, Never>] = []
 
     /// Turn cues submitted and waiting for their delivery check, and those of them the engine has delivered.
@@ -268,6 +276,9 @@ actor TripManager: TripStateProviding {
         pendingCueIDs = []
         deliveredIDs = []
         batteryWarningIDs = [:]
+        stillAnchor = nil
+        isStillPromptDue = false
+        lastInstructionID = nil
         missedTurnStep = nil
         rerouteCount = 0
         lastRerouteRequest = nil
@@ -300,6 +311,7 @@ actor TripManager: TripStateProviding {
         let samples = location.locationSamples()
         let headings = location.headingSamples()
         let delivered = announcements.deliveredEvents()
+        let finished = announcements.finishedEvents()
         let sightings = landmarks.landmarkObservations()
         subscribeToReports(along: route, generation: generation)
         headingTask = Task {
@@ -310,6 +322,9 @@ actor TripManager: TripStateProviding {
         }
         deliveryTask = Task {
             for await event in delivered { self.markDelivered(event.id, generation: generation) }
+        }
+        finishedTask = Task {
+            for await end in finished { self.markFinished(end.id, generation: generation) }
         }
         trackingTask = Task {
             for await sample in samples { await self.handle(sample, generation: generation) }
@@ -326,6 +341,9 @@ actor TripManager: TripStateProviding {
     func pauseTrip() async {
         guard phase == .active else { return }
         phase = .paused
+        stillTask?.cancel()
+        stillAnchor = nil
+        isStillPromptDue = false
         // "Trip resumed." says what to do next instead, once a fix has placed the user to say it from
         if tracker?.placement != .awaitingFix { resumedStart = nil }
         battery?.setPaused(true)
@@ -401,12 +419,14 @@ actor TripManager: TripStateProviding {
 
     private func cancelTasks() {
         for task in [trackingTask, deliveryTask, startTask, watchdogTask, rerouteTask, landmarkTask, headingTask,
-                     reportTask, repeatTask] {
+                     reportTask, repeatTask, finishedTask, stillTask] {
             task?.cancel()
         }
         for task in cueChecks {
             task.cancel()
         }
+        finishedTask = nil
+        stillTask = nil
         landmarkTask = nil
         headingTask = nil
         reportTask = nil
@@ -492,6 +512,7 @@ actor TripManager: TripStateProviding {
                                  generation: generation)
             }
         }
+        noteMovement(sample)
         // after this fix's cues, so a question doesn't go ahead of them
         askAboutPassedReports(generation: generation)
         await considerReports(generation: generation)
@@ -524,7 +545,8 @@ actor TripManager: TripStateProviding {
     private func arrive(at time: Date, generation: Int) async {
         savedTrips?.clear()
         // the heading only words guidance, and the compass runs while it is subscribed
-        for task in [watchdogTask, rerouteTask, deliveryTask, headingTask, reportTask, repeatTask] {
+        for task in [watchdogTask, rerouteTask, deliveryTask, headingTask, reportTask, repeatTask, finishedTask,
+                     stillTask] {
             task?.cancel()
         }
         for task in cueChecks {
@@ -1302,15 +1324,21 @@ actor TripManager: TripStateProviding {
 
     private func submit(_ event: AnnouncementEvent) async {
         recorder?.record(announcement: event.text, at: event.createdAt)
-        await announcements.submit(event)
         // GPS and battery warnings are .system, so they don't restart the repeats
+        if event.category == .maneuver { lastInstructionID = event.id }
+        await announcements.submit(event)
         if event.category == .maneuver { restartRepeats() }
     }
 
     // MARK: Auto repeat (T49)
 
-    // about 25 m at a normal walk, so a repeat doesn't land on top of the next cue
-    private static let repeatInterval: Duration = .seconds(20)
+    private static let repeatInterval: Duration = .seconds(8)
+    // a user who stops this long may be unsure of the way
+    private static let stillDuration: Duration = .seconds(7)
+    // metres; more than GPS drifts while standing, less than anyone walks in `stillDuration`
+    private static let stillRadius: Double = 4
+    // metres a second; slower than this is standing, however the position drifts
+    private static let stillSpeed: Double = 0.3
 
     /// After each instruction, says the current one again every `repeatInterval`, as many times as the user picked in
     /// Settings (Auto Repeat). A new instruction restarts the count; pausing, arriving or ending stops it.
@@ -1321,6 +1349,46 @@ actor TripManager: TripStateProviding {
         guard phase == .active, times > 0 else { return }
         let generation = generation
         repeatTask = Task { await self.repeatGuidance(times: times, generation: generation) }
+    }
+
+    /// The instruction has been said: the silence before a repeat counts from here, not from when it was queued.
+    private func markFinished(_ id: UUID, generation: Int) {
+        guard self.generation == generation, id == lastInstructionID else { return }
+        restartRepeats()
+        if isStillPromptDue { restartStillTimer() }
+    }
+
+    /// Restarts the wait for the user to have stopped whenever they have moved. Clock-based, since fixes may stop
+    /// coming while they stand.
+    private func noteMovement(_ sample: LocationSample) {
+        guard phase == .active, sample.horizontalAccuracy <= Self.rerouteAccuracy,
+              sample.coordinate.latitude.isFinite, sample.coordinate.longitude.isFinite else { return }
+        if let stillAnchor {
+            if let speed = sample.speed, speed < Self.stillSpeed { return }
+            guard GeoMath.distance(from: stillAnchor, to: sample.coordinate) >= Self.stillRadius else { return }
+        }
+        stillAnchor = sample.coordinate
+        isStillPromptDue = true
+        restartStillTimer()
+    }
+
+    private func restartStillTimer() {
+        stillTask?.cancel()
+        stillTask = nil
+        guard phase == .active, repeats.autoRepeat != .onlyWhenAsked else { return }
+        let generation = generation
+        stillTask = Task {
+            do { try await self.clock.sleep(for: Self.stillDuration) } catch { return }
+            await self.remindStillUser(generation: generation)
+        }
+    }
+
+    /// Once a stop; the ordinary repeats carry on after it.
+    private func remindStillUser(generation: Int) async {
+        guard !Task.isCancelled, self.generation == generation, phase == .active, isStillPromptDue,
+              let text = currentInstruction() else { return }
+        isStillPromptDue = false
+        await submit(maneuver(text, .high, expiresIn: 8, key: nil))
     }
 
     private func repeatGuidance(times: Int, generation: Int) async {
@@ -1337,13 +1405,24 @@ actor TripManager: TripStateProviding {
     }
 
     /// The instruction as it stands now, in the same words as its prepare, so a repeat never reads out an old
-    /// distance. Nothing while the position can't be trusted or the user is off the route, missed a turn or is at it:
-    /// those have their own announcements, and repeating "finding a new route" every 20 s would only add noise.
+    /// distance. Nothing after a missed turn or while a new route is on its way, which have their own announcements.
     private func currentInstruction() -> String? {
-        guard !isSignalWeak, missedTurnStep == nil, let route, let progress, !progress.isOffRoute else { return nil }
+        guard let route, let progress else { return nil }
+        if progress.isOffRoute {
+            guard rerouteTask == nil else { return nil }
+            return "You're off the route. " + (pathSentence() ?? "Head back toward the path.")
+        }
+        guard missedTurnStep == nil else { return nil }
         let index = progress.nextStepIndex
+        if isSignalWeak, route.steps[index].kind != .arrive {
+            // the distance can't be trusted, but what comes next still helps
+            return "Location signal is weak. Your next step is: " + spokenInstruction(index, on: route)
+        }
         let distance = progress.distanceToNextStep
-        guard distance > RouteProgressTracker.nowDistance else { return nil }
+        if distance <= RouteProgressTracker.nowDistance, route.steps[index].kind != .arrive {
+            // GPS can't tell just before the turn from just after it, so this mustn't make them turn twice
+            return "If you haven't yet, " + Self.midSentence(spokenInstruction(index, on: route))
+        }
         // prepareText, not nextStepPrepare(): this mustn't mark the step's prepare as said
         return prepareText(index, on: route, in: distance)
     }
@@ -1358,9 +1437,9 @@ actor TripManager: TripStateProviding {
         ))
     }
 
-    /// Long enough to reach the turn at a slow walk, so a cue stuck behind other speech still arrives in time.
+    /// Long enough to reach the turn at a slow walk, and to wait out a sentence, which is never cut off for it.
     private static func nowCueLifetime(_ distance: Double) -> TimeInterval {
-        min(max((distance + 5) / 1.3, 4), 15)
+        min(max((distance + 5) / 1.3, 8), 15)
     }
 
     /// "about 80 metres" or "about 250 feet", in the user's units; read each time, so a change in Settings

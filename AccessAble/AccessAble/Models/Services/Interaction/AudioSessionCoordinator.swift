@@ -42,9 +42,10 @@ final class AudioSessionCoordinator {
         try? session.setActive(true)
     }
 
-    /// Lets other apps' audio come back once speech is done, unless the microphone is in use.
+    /// Lets other apps' audio come back once speech is done, unless the microphone is in use. Never while the app
+    /// is speaking: iOS stops the sentence, and it is never reported finished.
     func deactivateAfterPlayback() {
-        guard !keepsMicrophoneOpen, !isDictating else { return }
+        guard !keepsMicrophoneOpen, !isDictating, !isSpeaking else { return }
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
 

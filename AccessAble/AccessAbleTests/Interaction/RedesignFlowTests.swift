@@ -25,36 +25,31 @@ private func waitForAnnouncements(
 @MainActor
 struct OnboardingViewModelTests {
     @Test
-    func walksThroughEveryStepInOrder() {
+    func aCallerGoesFromRoleToSettingsToTutorial() {
         let viewModel = OnboardingViewModel()
         #expect(viewModel.step == .accountRole)
-        viewModel.chooseAccountRole(.volunteer)
-        #expect(viewModel.step == .accountDetails)
-        viewModel.displayName = "Alex"
-        viewModel.finishAccountDetails()
-        #expect(viewModel.step == .role)
-        #expect(viewModel.accountRole == .volunteer)
-
-        viewModel.chooseRole(.sighted)
-        #expect(viewModel.step == .voiceOver)
-        #expect(viewModel.profile == .sightedHelper)
-
-        viewModel.answerVoiceOver(false)
+        viewModel.chooseAccountRole(.caller)
+        #expect(viewModel.step == .settings)
+        viewModel.finishSettings()
         #expect(viewModel.step == .tutorial)
-        #expect(viewModel.usesVoiceOver == false)
-
         viewModel.finishTutorial()
         #expect(viewModel.step == .complete)
-
         viewModel.repeatTutorial()
         #expect(viewModel.step == .tutorial)
     }
 
     @Test
-    func blindUsersGetTheBlindPreset() {
+    func withoutAnAccountStepItStartsOnSettings() {
+        #expect(OnboardingViewModel(includesAccount: false).step == .settings)
+    }
+
+    @Test(arguments: UserRole.allCases)
+    func theDefaultProfileCanBeSaved(role: UserRole) {
         let viewModel = OnboardingViewModel()
-        viewModel.chooseRole(.blind)
-        #expect(viewModel.profile == .blind)
+        viewModel.chooseAccountRole(role)
+        #expect(viewModel.accountRole == role)
+        #expect(UserProfileValidation.isValid(displayName: viewModel.defaultDisplayName,
+                                              languages: OnboardingViewModel.defaultLanguages))
     }
 }
 

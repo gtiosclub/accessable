@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 import Testing
 @testable import AccessAble
@@ -155,7 +156,8 @@ struct AnnouncementEngineTests {
         let engine = await makeEngine(haptics)
         var delivered = engine.deliveredEvents().makeAsyncIterator()
         // Something is being rendered, so what comes next has to queue.
-        await engine.submit(warning(.obstacleNear, key: "busy"))
+        await engine.submit(AnnouncementEvent(category: .landmark, priority: .high, text: "busy",
+                                              haptic: .attention, source: .navigation))
         _ = await delivered.next()
 
         let turn = maneuver("Turn left onto Ferst Drive")
@@ -188,18 +190,18 @@ struct AnnouncementEngineTests {
         await engine.submit(stop)
         await haptics.open()
 
-        // The Stop, then the turn it cut off, then the cafe that waited.
+        // The turn isn't cut off and said again: the Stop follows it, then the cafe that waited.
         #expect(await delivered.next()?.id == stop.id)
-        #expect(await delivered.next()?.id == turn.id)
         #expect(await delivered.next()?.id == cafe.id)
     }
 
-    // An obstacle warning cuts in on a turn being said; the turn is said again after it.
+    // A turn being said is finished, not cut off, and the warning follows it.
     @Test(.timeLimit(.minutes(1)))
-    func aCutOffTurnIsSaidAgainAfterTheWarning() async {
+    func aWarningNeverCutsOffATurn() async {
         let haptics = GatedHaptics()
         let engine = await makeEngine(haptics)
         var delivered = engine.deliveredEvents().makeAsyncIterator()
+        var finished = engine.finishedEvents().makeAsyncIterator()
         let turn = AnnouncementEvent(category: .maneuver, priority: .high, text: "Turn left onto Ferst Drive",
                                      haptic: .turnLeft, source: .navigation, dedupKey: "turn")
         await engine.submit(turn)
@@ -209,23 +211,79 @@ struct AnnouncementEngineTests {
                                      source: .obstacleDetection, dedupKey: "path-pole-0")
         await engine.submit(pole)
         await haptics.open()
+        #expect(await finished.next() == FinishedAnnouncement(id: turn.id, wasInterrupted: false, isIdle: false))
 
         #expect(await delivered.next()?.id == pole.id)
-        #expect(await delivered.next()?.id == turn.id)
     }
 
-    @Test
-    func onlyWarningsCutIn() {
-        let turn = maneuver("Turn left")
+    // A warning outlives its own short lifetime while it waits for a sentence to end.
+    @Test(.timeLimit(.minutes(1)))
+    func aWaitingWarningIsStillSaidAfterALongSentence() async throws {
+        let haptics = GatedHaptics()
+        let engine = await makeEngine(haptics)
+        var delivered = engine.deliveredEvents().makeAsyncIterator()
+        await engine.submit(AnnouncementEvent(category: .maneuver, priority: .high, text: "Starting directions",
+                                              haptic: .turnLeft, source: .navigation))
+        _ = await delivered.next()
+        let pole = AnnouncementEvent(category: .hazard, priority: .high, text: "Pole ahead.",
+                                     source: .obstacleDetection, expiresAt: .now.addingTimeInterval(3), dedupKey: "path-pole-0")
+        await engine.submit(pole)
+        try await Task.sleep(for: .milliseconds(3300))
+        await haptics.open()
+        #expect(await delivered.next()?.id == pole.id)
+    }
+
+    // Warning after warning must not keep the directions from being said; "Stop" still goes first.
+    @Test(.timeLimit(.minutes(1)))
+    func directionsTakeTurnsWithWarnings() async {
+        let haptics = GatedHaptics()
+        let engine = await makeEngine(haptics)
+        var delivered = engine.deliveredEvents().makeAsyncIterator()
+        await engine.submit(warning(.obstacleNear, key: "busy"))
+        _ = await delivered.next()
+        let turn = AnnouncementEvent(category: .maneuver, priority: .normal, text: "In 50 feet, turn left", source: .navigation)
         let pole = AnnouncementEvent(category: .hazard, priority: .high, text: "Pole ahead.", source: .obstacleDetection)
-        let buzz = AnnouncementEvent(category: .hazard, priority: .high, text: "Pole ahead.", haptic: .obstacleNearer,
-                                     source: .obstacleDetection, hapticOnly: true)
-        let cafe = AnnouncementEvent(category: .landmark, priority: .high, text: "Cafe", source: .navigation)
-        #expect(AnnouncementEngine.interrupts(pole, turn))
-        #expect(AnnouncementEngine.interrupts(warning(.stop, key: "stop"), pole))
-        #expect(!AnnouncementEngine.interrupts(cafe, turn))
-        #expect(!AnnouncementEngine.interrupts(buzz, turn))
-        #expect(!AnnouncementEngine.interrupts(pole, pole))
+        let stop = warning(nil, key: "Stop.")
+        await engine.submit(turn)
+        await engine.submit(pole)
+        await engine.submit(stop)
+        await haptics.open()
+        #expect(await delivered.next()?.id == stop.id)
+        #expect(await delivered.next()?.id == turn.id)
+        #expect(await delivered.next()?.id == pole.id)
+    }
+
+    // The path cleared while its warning waited, so the warning is no longer true.
+    @Test(.timeLimit(.minutes(1)))
+    func aClearedPathDropsItsWaitingWarning() async {
+        let haptics = GatedHaptics()
+        let engine = await makeEngine(haptics)
+        var delivered = engine.deliveredEvents().makeAsyncIterator()
+        await engine.submit(AnnouncementEvent(category: .maneuver, priority: .high, text: "Starting directions",
+                                              haptic: .turnLeft, source: .navigation))
+        _ = await delivered.next()
+        await engine.submit(AnnouncementEvent(category: .hazard, priority: .high, text: "Pole ahead.",
+                                              source: .obstacleDetection, dedupKey: "path-pole-0"))
+        let clear = AnnouncementEvent(category: .hazard, priority: .normal, text: "Path clear.",
+                                      source: .obstacleDetection, dedupKey: "path-clear", hapticOnly: true)
+        await engine.submit(clear)
+        await haptics.open()
+        #expect(await delivered.next()?.id == clear.id)
+    }
+
+    // The audio session being switched off mid-sentence must not leave everything after it unsaid.
+    @Test(.timeLimit(.minutes(1)))
+    func speechCutByTheSystemDoesNotBlockTheQueue() async throws {
+        let engine = AnnouncementEngine(speech: SpeechOutput(), haptics: RecordingHaptics())
+        var finished = engine.finishedEvents().makeAsyncIterator()
+        let first = AnnouncementEvent(category: .maneuver, priority: .high, text: "Starting directions to the library, about two hundred metres.", source: .navigation)
+        let second = AnnouncementEvent(category: .hazard, priority: .high, text: "Person ahead.", source: .obstacleDetection)
+        await engine.submit(first)
+        try await Task.sleep(for: .seconds(1))
+        await engine.submit(second)
+        try? AVAudioSession.sharedInstance().setActive(false)
+        #expect(await finished.next()?.id == first.id)
+        #expect(await finished.next()?.id == second.id)
     }
 
     @Test

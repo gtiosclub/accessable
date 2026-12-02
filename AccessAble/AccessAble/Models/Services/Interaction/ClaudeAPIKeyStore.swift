@@ -2,7 +2,7 @@ import Foundation
 import Security
 
 /// Owner: User Interaction (3.1). The Claude API key for the voice agent, kept in the
-/// Keychain (entered in Settings). During development `ANTHROPIC_API_KEY` in the Xcode
+/// Keychain (there is no screen to enter one; a key saved earlier still works). During development `ANTHROPIC_API_KEY` in the Xcode
 /// scheme's environment is used when no key has been saved, so nobody has to commit one.
 enum ClaudeAPIKeyStore {
     /// Posted on the main thread after the key is saved or removed.

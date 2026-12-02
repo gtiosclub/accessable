@@ -58,7 +58,7 @@ struct GuidanceProfile: Codable, Hashable, Sendable {
         .trafficAndCrowds, .signsAndText, .partiallyVisibleObjects, .structureBasics,
     ]
     /// How often an unprompted announcement may repeat itself.
-    var autoRepeat: AutoRepeat = .onlyWhenAsked
+    var autoRepeat: AutoRepeat = .everyEightSeconds
 
     /// Whether this profile wants to hear an event at all.
     ///
@@ -152,7 +152,13 @@ extension GuidanceProfile {
     private enum CodingKeys: String, CodingKey {
         case visionLevel, channels, verbosity, speechRate, hapticIntensity, enabledCategories, aiPriorities, alertFilter,
              distanceUnits
-        case prioritizedTopics, unpromptedTopics, promptedTopics, autoRepeat
+        case prioritizedTopics, unpromptedTopics, promptedTopics
+        case autoRepeat = "directionRepeat"
+    }
+
+    /// Where `autoRepeat` was saved while its default was "Only when I ask".
+    private enum OldKeys: String, CodingKey {
+        case autoRepeat
     }
 
     init(from decoder: any Decoder) throws {
@@ -177,6 +183,12 @@ extension GuidanceProfile {
             ?? fallback.unpromptedTopics
         promptedTopics = try container.decodeIfPresent(Set<InfoTopic>.self, forKey: .promptedTopics)
             ?? fallback.promptedTopics
-        autoRepeat = try container.decodeIfPresent(AutoRepeat.self, forKey: .autoRepeat) ?? fallback.autoRepeat
+        // "Only when I ask" under the old key is almost always the old default rather than a
+        // choice, so it becomes the new default; any other value was chosen.
+        let oldRepeat = try decoder.container(keyedBy: OldKeys.self)
+            .decodeIfPresent(AutoRepeat.self, forKey: .autoRepeat)
+            .flatMap { $0 == .onlyWhenAsked ? nil : $0 }
+        autoRepeat = try container.decodeIfPresent(AutoRepeat.self, forKey: .autoRepeat)
+            ?? oldRepeat ?? fallback.autoRepeat
     }
 }

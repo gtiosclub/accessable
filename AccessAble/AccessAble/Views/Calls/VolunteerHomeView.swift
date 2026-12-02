@@ -16,7 +16,7 @@ struct VolunteerHomeView: View {
     /// Rings a caller who saved this volunteer back (CALLBACK-1): their id and name.
     var callCaller: ((String, String) -> Void)? = nil
 
-    @State private var tab: Tab = .live
+    @State private var tab: Tab
     @State private var openChat: VolunteerChatRoute?
     @State private var signingOut = false
     @State private var signOutError: String?
@@ -26,6 +26,24 @@ struct VolunteerHomeView: View {
         case live = "Live"
         case history = "History"
         case profile = "Profile"
+    }
+
+    /// - Parameter startsOnProfile: A new volunteer opens on the Profile tab, to fill it in.
+    init(settings: VolunteerSettingsViewModel, signOut: @escaping () async throws -> Void,
+         listenerError: String? = nil, retryListening: @escaping () -> Void = {},
+         callMessage: String? = nil, dismissCallMessage: @escaping () -> Void = {},
+         callHelp: VolunteerCallHelpViewModel? = nil, services: AppServices? = nil,
+         startsOnProfile: Bool = false, callCaller: ((String, String) -> Void)? = nil) {
+        self.settings = settings
+        self.signOut = signOut
+        self.listenerError = listenerError
+        self.retryListening = retryListening
+        self.callMessage = callMessage
+        self.dismissCallMessage = dismissCallMessage
+        self.callHelp = callHelp
+        self.services = services
+        self.callCaller = callCaller
+        _tab = State(initialValue: startsOnProfile ? .profile : .live)
     }
 
     var body: some View {

@@ -54,7 +54,7 @@ struct ClaudeMessagesClient: Sendable {
         /// Safe to read aloud.
         var spokenMessage: String {
             switch self {
-            case .invalidKey: "The Claude API key was rejected. Check it in Settings."
+            case .invalidKey: "The Claude API key was rejected."
             case .rateLimited, .overloaded: "The assistant is busy right now. Please try again in a moment."
             case .offline: "I can't reach the assistant. Check your internet connection."
             case .badRequest, .server, .malformedResponse: "Sorry, something went wrong. Please try again."

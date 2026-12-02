@@ -120,15 +120,33 @@ struct PrioritizedTopicTests {
 @Suite("T49 — how often the app repeats an instruction")
 struct AutoRepeatTests {
     @Test("the count follows the setting", arguments: [
-        (AutoRepeat.onlyWhenAsked, 0), (.once, 1), (.twice, 2), (.threeTimes, 3),
+        (AutoRepeat.onlyWhenAsked, 0), (.everyEightSeconds, .max), (.once, 1), (.twice, 2), (.threeTimes, 3),
     ])
     func countFollowsSetting(setting: AutoRepeat, expected: Int) {
         #expect(setting.repeatCount == expected)
     }
 
-    @Test("by default nothing repeats until the user asks")
-    func defaultIsOnlyWhenAsked() {
-        #expect(GuidanceProfile.default.autoRepeat == .onlyWhenAsked)
+    @Test("by default directions repeat every 8 seconds")
+    func defaultIsEveryEightSeconds() {
+        #expect(GuidanceProfile.default.autoRepeat == .everyEightSeconds)
+    }
+
+    @Test("a saved old default moves to the new one; real choices are kept", arguments: [
+        ("onlyWhenAsked", AutoRepeat.everyEightSeconds), ("twice", .twice),
+    ])
+    func oldSavedValues(saved: String, expected: AutoRepeat) throws {
+        var json = try JSONSerialization.jsonObject(with: JSONEncoder().encode(GuidanceProfile.blind)) as! [String: Any]
+        json["directionRepeat"] = nil
+        json["autoRepeat"] = saved
+        let profile = try JSONDecoder().decode(GuidanceProfile.self, from: JSONSerialization.data(withJSONObject: json))
+        #expect(profile.autoRepeat == expected)
+    }
+
+    @Test("choosing Only when I ask now is kept")
+    func newChoiceIsKept() throws {
+        var profile = GuidanceProfile.blind
+        profile.autoRepeat = .onlyWhenAsked
+        #expect(try JSONDecoder().decode(GuidanceProfile.self, from: JSONEncoder().encode(profile)).autoRepeat == .onlyWhenAsked)
     }
 }
 

@@ -137,8 +137,9 @@ final class HapticSounds {
     private func stopEngine() {
         player.stop()
         if engine.isRunning { engine.stop() }
-        // Fails harmlessly while speech or steering tones are still playing.
-        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        // A call owns the session.
+        guard AVAudioSession.sharedInstance().category != .playAndRecord else { return }
+        AudioSessionCoordinator.shared.deactivateAfterPlayback()
     }
 
     private func buffer(for taps: [HapticTap]) -> AVAudioPCMBuffer? {
