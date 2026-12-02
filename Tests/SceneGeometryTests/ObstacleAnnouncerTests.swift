@@ -1,6 +1,7 @@
 import CoreGraphics
 import Foundation
 import Testing
+import simd
 @testable import SceneGeometry
 
 @Suite("T16 — path announcements")
@@ -170,16 +171,17 @@ struct ObstacleAnnouncerTests {
 
     // MARK: Clearing and re-arming
 
-    @Test("after a stop, an empty corridor earns one \"Path clear\"")
+    @Test("after a stop, an empty corridor sends one silent \"Path clear\" cue, as soon as it clears")
     func pathClear() {
         var announcer = ObstacleAnnouncer()
         // A plan with no way round, so no direction is given and none is answered.
         let events = run([chair(at: 0.9), chair(at: 0.9), nil, nil, nil, nil, nil],
                          path: Array(repeating: .blocked, count: 7), step: 0.5, announcer: &announcer)
-        #expect(events.map(\.count) == [0, 1, 0, 0, 0, 0, 1])
-        #expect(events[6].first?.text == "Path clear.")
-        #expect(events[6].first?.priority == .normal)
-        #expect(events[6].first?.dedupKey == "path-clear")
+        // clear after 1 s without it; the cue is silent, so it doesn't wait out the gap
+        #expect(events.map(\.count) == [0, 1, 0, 0, 1, 0, 0])
+        #expect(events[4].first?.text == "Path clear.")
+        #expect(events[4].first?.hapticOnly == true)
+        #expect(events[4].first?.dedupKey == "path-clear")
     }
 
     @Test("a warning that never became a stop is not followed by \"Path clear\"")
@@ -197,19 +199,30 @@ struct ObstacleAnnouncerTests {
             chair(at: 0.9), chair(at: 0.9), nil, nil, nil, nil, nil,
             chair(at: 0.9), chair(at: 0.9), chair(at: 0.9),
         ], path: Array(repeating: .blocked, count: 10), step: 0.5, announcer: &announcer)
-        #expect(events.map(\.count) == [0, 1, 0, 0, 0, 0, 1, 0, 0, 1])
+        // the silent clear at 2 s; the stop again only once 4 s have passed since it was said
+        #expect(events.map(\.count) == [0, 1, 0, 0, 1, 0, 0, 0, 0, 1])
     }
 
-    @Test("a persisting stop warning is repeated, but only every repeat interval")
-    func reminder() {
+    @Test("in Stop, standing still or holding back, the warning is not repeated")
+    func noReminderWhileNotClosingIn() {
         var announcer = ObstacleAnnouncer()
         let events = run(Array(repeating: chair(at: 0.8), count: 10), step: 1, announcer: &announcer)
-        #expect(events.map(\.count) == [0, 1, 0, 0, 0, 0, 0, 0, 0, 1])
+        #expect(events.map(\.count) == [0, 1, 0, 0, 0, 0, 0, 0, 0, 0])
     }
 
-    // MARK: Advice
+    @Test("in Stop, still walking towards it, the warning is repeated after the repeat interval")
+    func reminderWhileClosingIn() {
+        var announcer = ObstacleAnnouncer()
+        // 1.1 m, creeping in to 0.5 m over ten seconds.
+        let frames = (0 ..< 10).map { chair(at: 1.1 - Double($0) * 0.06) }
+        let events = run(frames, step: 1, announcer: &announcer)
+        #expect(events.map(\.count) == [0, 1, 0, 0, 0, 0, 0, 0, 0, 1])
+        #expect(events[9].first?.priority == .critical)
+    }
 
-    @Test("the warning carries the way round, and a change of advice is news after its cooldown")
+    // MARK: One warning per obstacle
+
+    @Test("the warning says the way round once; a new direction isn't said on its own")
     func advice() {
         var announcer = ObstacleAnnouncer()
         let left = PathAssessment(clearDirection: .left, sidestep: -0.7)
@@ -220,10 +233,60 @@ struct ObstacleAnnouncerTests {
             step: 1,
             announcer: &announcer
         )
-        // Spoken at 1 s; the change can't be news until 8 s have passed.
-        #expect(events.map(\.count) == [0, 1, 0, 0, 0, 0, 0, 0, 0, 1])
+        #expect(events.map(\.count) == [0, 1, 0, 0, 0, 0, 0, 0, 0, 0])
         #expect(events[1].first?.text == "Chair ahead. One step left.")
-        #expect(events[9].first?.text == "Chair ahead. One step right.")
+        // …the screen follows the new direction meanwhile.
+        #expect(announcer.currentWarning?.side == .right)
+    }
+
+    @Test("walking on towards it is the second warning, with the direction as it is now")
+    func secondWarningOnlyWhenWalkingOn() {
+        var announcer = ObstacleAnnouncer()
+        let left = PathAssessment(clearDirection: .left, sidestep: -0.7)
+        let right = PathAssessment(clearDirection: .right, sidestep: 0.7)
+        let events = run(
+            [chair(at: 1.9), chair(at: 1.9), chair(at: 1.7), chair(at: 1.5), chair(at: 1.1), chair(at: 1.0)],
+            path: [left, left, right, right, right, right],
+            step: 1,
+            announcer: &announcer
+        )
+        #expect(events.map(\.count) == [0, 1, 0, 0, 1, 0])
+        #expect(events[4].first?.text == "Stop. One step right.")
+    }
+
+    @Test("a warning first given without a way round is said again once one is found")
+    func directionFoundLater() {
+        var announcer = ObstacleAnnouncer()
+        let right = PathAssessment(clearDirection: .right, sidestep: 0.7)
+        let events = run(
+            Array(repeating: chair(at: 1.9), count: 5),
+            path: [.blocked, .blocked, .blocked, right, right],
+            step: 1,
+            announcer: &announcer
+        )
+        // (a new direction has to hold for a second before it counts)
+        #expect(events.map(\.count) == [0, 1, 0, 0, 1])
+        #expect(events[4].first?.text == "Chair ahead. One step right.")
+    }
+
+    @Test("with a far band, coming a band nearer is a buzz, not a second sentence")
+    func middleBandIsABuzz() {
+        var announcer = three()
+        let events = run([chair(at: 2.9), chair(at: 2.9), chair(at: 1.9), chair(at: 1.9), chair(at: 0.9)],
+                         step: 1, announcer: &announcer)
+        let spoken = events.flatMap { $0 }
+        #expect(spoken.map(\.hapticOnly) == [false, true, false])
+        #expect(spoken.last?.priority == .critical)
+    }
+
+    @Test("passing it is silent: the clear only stops the warning's buzz")
+    func clearIsSilent() {
+        var announcer = ObstacleAnnouncer()
+        let events = run([chair(at: 1.9), chair(at: 1.9), nil, nil, nil, nil], step: 0.5, announcer: &announcer)
+        let clear = events.flatMap { $0 }.last
+        #expect(clear?.dedupKey == ObstacleAnnouncer.straightAheadKey)
+        #expect(clear?.hapticOnly == true)
+        #expect(clear?.haptic == nil)
     }
 
     @Test("a direction that flips for one frame never reaches the user")
@@ -351,6 +414,82 @@ struct ObstacleAnnouncerTests {
         #expect(announcer.currentWarning?.advice == "Keep left")
     }
 
+    // MARK: The same obstacle seen again
+
+    private func pole(at distance: Double, place: SIMD3<Float>?) -> ObstacleAlertInput {
+        ObstacleAlertInput(
+            detection: Detection(
+                trackID: UUID(), label: "pole", confidence: 0.9, boundingBox: CGRect(x: 0.45, y: 0.3, width: 0.1, height: 0.5),
+                distance: distance, bearing: .ahead, origin: .geometric, isHazard: true, worldPosition: place
+            ),
+            isInPath: true
+        )
+    }
+
+    /// Frames 0.5 s apart; nil is a frame where it dropped out of view.
+    private func spoken(_ frames: [ObstacleAlertInput?], announcer: inout ObstacleAnnouncer) -> [AnnouncementEvent] {
+        frames.enumerated().flatMap { index, frame in
+            announcer.announcements(for: frame.map { [$0] } ?? [], hazards: [], at: Double(index) * 0.5)
+        }.filter { $0.dedupKey?.hasPrefix("path-") == true && !$0.hapticOnly }
+    }
+
+    @Test("a pole that drops out of view and comes back is not said again")
+    func flickerIsNotNews() {
+        var announcer = ObstacleAnnouncer()
+        let place: SIMD3<Float> = [0, 0, -2]
+        let there = pole(at: 2, place: place)
+        // seen, gone for 5 s (past the re-arm), seen again in the same place
+        let frames: [ObstacleAlertInput?] = [there, there] + Array(repeating: nil, count: 10) + [there, there, there]
+        #expect(spoken(frames, announcer: &announcer).count == 1)
+    }
+
+    @Test("the same pole come nearer, into Stop, is said")
+    func nearerIsNews() {
+        var announcer = ObstacleAnnouncer()
+        let place: SIMD3<Float> = [0, 0, -2]
+        let frames: [ObstacleAlertInput?] = [pole(at: 2, place: place), pole(at: 2, place: place)]
+            + Array(repeating: nil, count: 10) + [pole(at: 1, place: place), pole(at: 1, place: place)]
+        let said = spoken(frames, announcer: &announcer)
+        #expect(said.count == 2)
+        #expect(said.last?.priority == .critical)
+    }
+
+    @Test("a second pole somewhere else is a new warning")
+    func anotherPlaceIsNews() {
+        var announcer = ObstacleAnnouncer()
+        let frames: [ObstacleAlertInput?] = [pole(at: 2, place: [0, 0, -2]), pole(at: 2, place: [0, 0, -2])]
+            + Array(repeating: nil, count: 10) + [pole(at: 2, place: [0, 0, -7]), pole(at: 2, place: [0, 0, -7])]
+        #expect(spoken(frames, announcer: &announcer).count == 2)
+    }
+
+    // MARK: Warnings held back downstream
+
+    @Test("a warning the speech budget held back is tried again, not counted as said")
+    func heldBackIsRetried() {
+        var announcer = ObstacleAnnouncer()
+        let pole = pole(at: 2, place: [0, 0, -2])
+        _ = announcer.announcements(for: [pole], hazards: [], at: 0)
+        let first = announcer.announcements(for: [pole], hazards: [], at: 0.1)
+        #expect(first.count == 1)
+        announcer.delivered([])   // dropped
+        let retried = announcer.announcements(for: [pole], hazards: [], at: 0.2)
+        #expect(retried.count == 1)
+        announcer.delivered(retried)
+        #expect(announcer.announcements(for: [pole], hazards: [], at: 0.3).isEmpty)
+    }
+
+    @Test("a step warning the budget held back is tried again")
+    func heldBackStepIsRetried() {
+        var announcer = ObstacleAnnouncer()
+        let step = ElevationHazard(type: .stepDown, distance: 2, heightChange: -0.15)
+        var said: [AnnouncementEvent] = []
+        for frame in 0 ..< 4 { said = announcer.announcements(for: [], hazards: [step], at: Double(frame) * 0.1); if !said.isEmpty { break }; announcer.delivered(said) }
+        #expect(said.count == 1)
+        announcer.delivered([])   // dropped
+        let retried = announcer.announcements(for: [], hazards: [step], at: 0.5)
+        #expect(retried.count == 1)
+    }
+
     // MARK: Eligibility and metadata
 
     @Test("objects beyond the outermost threshold, out of the path, or without a distance are ignored")
@@ -369,7 +508,7 @@ struct ObstacleAnnouncerTests {
         let event = try #require(announcer.announcements(for: [chair(at: 1.5)], hazards: [], at: 0.1, now: now).first)
 
         #expect(event.expiresAt == now.addingTimeInterval(4))
-        #expect(event.dedupKey == "path-chair-0")
+        #expect(event.dedupKey?.hasPrefix("path-chair-0-") == true)
         #expect(event.bearing == .ahead)
         #expect(event.category == .hazard && event.source == .obstacleDetection)
     }

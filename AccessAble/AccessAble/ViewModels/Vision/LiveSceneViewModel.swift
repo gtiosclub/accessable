@@ -415,7 +415,8 @@ final class LiveSceneViewModel {
             for await event in announcements.deliveredEvents() {
                 recorder.recordDelivered(event)
                 guard let self else { return }
-                self.show(event)
+                // Only what is spoken is shown: no banner for a silent or buzz-only event.
+                if !event.hapticOnly { self.show(event) }
             }
         }
 
@@ -478,7 +479,7 @@ final class LiveSceneViewModel {
         enum Level { case starting, clear, caution, stop }
         let level: Level
         let title: String
-        /// The way round, e.g. "Go left".
+        /// The way round, e.g. "Keep left".
         let detail: String?
     }
 

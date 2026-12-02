@@ -138,8 +138,8 @@ enum SpokenPhrasing {
 
     /// The sentence for something blocking the path, at the urgency of its distance band:
     ///
-    /// - normal: "Chair ahead, 3 metres. Go left." — how far, and which way round when known.
-    /// - high: "Wall ahead. Go left." — the instruction comes from `path`.
+    /// - normal: "Chair ahead, 3 metres. Keep left." — how far, and which way round when known.
+    /// - high: "Wall ahead. Keep left." — the instruction comes from `path`.
     /// - critical: "Stop. One step left." — what to do, in as few words as possible. The
     ///   screen shows what it is; without advice it is "Stop. Wall ahead."
     ///
@@ -263,7 +263,8 @@ enum SpokenPhrasing {
     /// "One step right." for up to three steps; beyond that a clock direction, which blind
     /// travellers learn in orientation and mobility training: "Bear right, 2 o'clock".
     static func sidestep(_ offset: Float?, ahead: Float?, side: String) -> String {
-        guard let offset = offset.map(abs), offset > 0 else { return "Go \(side)." }
+        // The same words as every other way round, so the user hears one instruction, not two.
+        guard let offset = offset.map(abs), offset > 0 else { return "Keep \(side)." }
         let steps = max(1, Int((offset / stepLength).rounded()))
         if steps <= 3 {
             let count = ["One", "Two", "Three"][steps - 1]

@@ -379,6 +379,32 @@ struct ApproachAnnouncerTests {
         #expect(try #require(second.first).priority == .critical)
     }
 
+    @Test("an approach still coming is said once, not every few seconds")
+    func saidOnce() {
+        var announcer = ApproachAnnouncer()
+        let id = UUID()
+        var count = 0
+        for step in 0 ..< 200 { count += announcer.announcements(for: [threat(1.0, id: id)], at: Double(step) * 0.06).count }
+        #expect(count == 1)
+    }
+
+    @Test("the same thing found again under a new track is not said again")
+    func newTrackSameThing() {
+        var announcer = ApproachAnnouncer()
+        #expect(announcer.announcements(for: [threat(1.0)], at: 0).count == 1)
+        // the tracker lost it and found it again: a new ID, the same kind, the same side
+        #expect(announcer.announcements(for: [threat(1.0)], at: 1.5).isEmpty)
+    }
+
+    @Test("an approach warning the budget held back is tried again")
+    func heldBackApproachIsRetried() {
+        var announcer = ApproachAnnouncer()
+        let id = UUID()
+        #expect(announcer.announcements(for: [threat(1.0, id: id)], at: 0).count == 1)
+        announcer.delivered([])
+        #expect(announcer.announcements(for: [threat(1.0, id: id)], at: 0.06).count == 1)
+    }
+
     @Test("the warning says which side it is coming from")
     func phrasing() {
         let right = ApproachThreat(
@@ -393,5 +419,64 @@ struct ApproachAnnouncerTests {
             distance: 8, bearing: RelativeBearing(degrees: 175), speed: 5
         )
         #expect(SpokenPhrasing.guidance(for: behind, priority: .high) == "Bicycle approaching from behind.")
+    }
+}
+
+@Suite("Approach warnings that aren't")
+struct FalseApproachTests {
+    private let corridor = WalkingCorridor(origin: .zero, forward: [0, 0, -1], right: [1, 0, 0], width: 0.9, maxDistance: 10)
+
+    private func detection(_ label: String, id: UUID, at position: SIMD3<Float>, estimated: Bool = false) -> Detection {
+        Detection(
+            trackID: id, label: label, confidence: 0.9, boundingBox: CGRect(x: 0.4, y: 0.4, width: 0.2, height: 0.3),
+            distance: Double(simd_length(position)),
+            distanceAccuracy: estimated ? .estimated(plusMinus: 1) : nil, bearing: .ahead,
+            origin: .model, isHazard: true
+        )
+    }
+
+    @Test("a parked bike whose camera-only distance wobbles at walking pace is not approaching")
+    func wobblingEstimate() {
+        let id = UUID()
+        let threats = approachThreats(
+            detections: [detection("bicycle", id: id, at: [0, 0, -4], estimated: true)],
+            motions: [id: TrackMotion(position: [0, 0, -4], velocity: [0, 0, 1.0], sampleCount: 6, timeSpan: 0.5)],
+            userVelocity: .zero, corridor: corridor
+        )
+        #expect(threats.isEmpty)
+    }
+
+    @Test("a motion followed for a moment is jitter, not a velocity")
+    func tooShortToTell() {
+        let id = UUID()
+        let threats = approachThreats(
+            detections: [detection("person", id: id, at: [0, 0, -4])],
+            motions: [id: TrackMotion(position: [0, 0, -4], velocity: [0, 0, 1.5], sampleCount: 3, timeSpan: 0.2)],
+            userVelocity: .zero, corridor: corridor
+        )
+        #expect(threats.isEmpty)
+    }
+
+    @Test("someone walking past a step to the side is not a warning")
+    func passerBy() {
+        let id = UUID()
+        // 0.8 m to the left of the user's line, walking towards and past them.
+        let threats = approachThreats(
+            detections: [detection("person", id: id, at: [-0.8, 0, -4])],
+            motions: [id: TrackMotion(position: [-0.8, 0, -4], velocity: [0, 0, 1.4], sampleCount: 6, timeSpan: 0.5)],
+            userVelocity: .zero, corridor: corridor
+        )
+        #expect(threats.isEmpty)
+    }
+
+    @Test("someone walking straight into the user is still a warning")
+    func headOn() {
+        let id = UUID()
+        let threats = approachThreats(
+            detections: [detection("person", id: id, at: [0, 0, -4])],
+            motions: [id: TrackMotion(position: [0, 0, -4], velocity: [0, 0, 1.4], sampleCount: 6, timeSpan: 0.5)],
+            userVelocity: .zero, corridor: corridor
+        )
+        #expect(threats.count == 1)
     }
 }

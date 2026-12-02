@@ -29,7 +29,8 @@ struct GeoAimingCoachTests {
         )
     }
 
-    private func unlockedGeo(reason: GeoTrackingUpdate.StateReason? = .visualLocalizationFailed)
+    /// Not locked on because the phone points too low: the one case holding it up fixes.
+    private func unlockedGeo(reason: GeoTrackingUpdate.StateReason? = .devicePointedTooLow)
         -> GeoTrackingUpdate {
         GeoTrackingUpdate(
             state: .localizing, accuracy: .undetermined, timestamp: start, stateReason: reason
@@ -43,6 +44,22 @@ struct GeoAimingCoachTests {
         _ = coach.update(enabled: enabled, geo: geo, trip: walking(), now: now)
         #expect(coach.update(enabled: enabled, geo: geo, trip: ahead(), now: now) == nil)
         return coach.update(enabled: enabled, geo: geo, trip: ahead(), now: now.addingTimeInterval(1))
+    }
+
+    // Not locked on for any other reason isn't fixed by holding the phone up, so isn't asked for: indoors, no data
+    // here, still starting, or ARKit failing to match the view while the phone is already up.
+    @Test(arguments: [GeoTrackingUpdate.StateReason.visualLocalizationFailed, .geoDataNotLoaded, .notAvailableAtLocation,
+                      .waitingForLocation, .worldTrackingUnstable, .other])
+    func noPromptWhenHoldingItUpWouldntHelp(_ reason: GeoTrackingUpdate.StateReason) {
+        var coach = GeoAimingCoach()
+        #expect(reachTurn(&coach, geo: unlockedGeo(reason: reason)) == nil)
+    }
+
+    @Test
+    func noPromptWhenLocatedButImprecise() {
+        var coach = GeoAimingCoach()
+        let rough = GeoTrackingUpdate(state: .localized, accuracy: .low, timestamp: start, stateReason: nil)
+        #expect(reachTurn(&coach, geo: rough) == nil)
     }
 
     @Test

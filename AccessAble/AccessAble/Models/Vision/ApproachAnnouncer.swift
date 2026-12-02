@@ -31,8 +31,12 @@ struct ApproachAnnouncer: Sendable {
     var clearAfter: TimeInterval = 1.0
     /// Minimum gap between two approach warnings, unless the second is more urgent.
     var minimumInterval: TimeInterval = 2.0
-    /// While an object is still approaching, its warning is repeated this often.
-    var repeatInterval: TimeInterval = 4.0
+    /// While an object is still approaching at the same urgency, its warning is repeated this
+    /// often. Off by default: one warning per thing, and again only when it becomes more urgent.
+    var repeatInterval: TimeInterval = .infinity
+    /// The same kind of thing from the same side within this long, at no greater urgency, is the
+    /// thing already warned about: the tracker lost it and found it again under a new ID.
+    var sameThingWindow: TimeInterval = 6
     /// An announcement not delivered within this long is stale; approaches go out of date
     /// quickly, so this is shorter than T16's.
     var announcementLifetime: TimeInterval = 1.0
@@ -54,6 +58,40 @@ struct ApproachAnnouncer: Sendable {
     private var states: [UUID: TrackState] = [:]
     private var lastAnnouncement: TimeInterval = -.infinity
     private var lastPriority: AnnouncementPriority?
+    /// What was warned about recently, by kind and side: level and when.
+    private var recent: [String: (level: Int, at: TimeInterval)] = [:]
+    /// The state from before each emitted warning, so one held back downstream is undone.
+    private var undo: [(id: UUID, trackID: UUID, state: TrackState, recentKey: String,
+                        recent: (level: Int, at: TimeInterval)?)] = []
+    private var undoGate: (lastAnnouncement: TimeInterval, lastPriority: AnnouncementPriority?)?
+
+    /// Tells the announcer which of its events were passed on (by `SpeechBudget`). A warning
+    /// that wasn't is undone, so it can be tried again: it is said once.
+    mutating func delivered(_ passedOn: [AnnouncementEvent]) {
+        let passed = Set(passedOn.map(\.id))
+        var restoredGate = false
+        for entry in undo.reversed() where !passed.contains(entry.id) {
+            states[entry.trackID] = entry.state
+            recent[entry.recentKey] = entry.recent
+            restoredGate = true
+        }
+        if restoredGate, let undoGate {
+            lastAnnouncement = undoGate.lastAnnouncement
+            lastPriority = undoGate.lastPriority
+        }
+        undo = []
+        undoGate = nil
+    }
+
+    private static func recentKey(_ threat: ApproachThreat) -> String {
+        let side = switch threat.bearing.side {
+        case .slightlyLeft, .left: "left"
+        case .slightlyRight, .right: "right"
+        case .ahead: "ahead"
+        case .behind: "behind"
+        }
+        return "\(threat.label.lowercased())-\(side)"
+    }
 
     init() {}
 
@@ -70,6 +108,9 @@ struct ApproachAnnouncer: Sendable {
         now: Date = .now,
     ) -> [AnnouncementEvent] {
         var events: [AnnouncementEvent] = []
+        undo = []
+        undoGate = (lastAnnouncement, lastPriority)
+        recent = recent.filter { time - $0.value.at <= sameThingWindow }
 
         for threat in threats {
             let level = urgencyLevel(forTimeToApproach: threat.timeToApproach)
@@ -99,15 +140,21 @@ struct ApproachAnnouncer: Sendable {
             }
             guard let confirmed = state.level else { continue }
 
+            let key = Self.recentKey(threat)
+            // A new track for something just warned about, from the same side, is that thing.
+            if state.announcedLevel == nil, let earlier = recent[key], confirmed <= earlier.level {
+                state.announcedLevel = earlier.level
+            }
             let escalated = state.announcedLevel.map { confirmed > $0 } ?? true
             let repeatDue = time - state.lastSpoken >= repeatInterval
             guard escalated || repeatDue else { continue }
 
             let (priority, haptic) = urgency(ofLevel: confirmed)
+            let before = state
             guard admit(priority, at: time) else { continue }
             state.announcedLevel = confirmed
             state.lastSpoken = time
-            events.append(AnnouncementEvent(
+            let event = AnnouncementEvent(
                 category: .hazard,
                 priority: priority,
                 text: SpokenPhrasing.guidance(for: threat, priority: priority),
@@ -118,8 +165,13 @@ struct ApproachAnnouncer: Sendable {
                 topic: .trafficAndCrowds,
                 createdAt: now,
                 expiresAt: now.addingTimeInterval(announcementLifetime),
-                dedupKey: "approach-\(threat.label)-\(confirmed)"
-            ))
+                // Its own key: this announcer keeps from repeating itself, and the engine's 4 s
+                // duplicate check would otherwise drop a second car right after a first.
+                dedupKey: "approach-\(threat.label)-\(confirmed)-\(threat.trackID.uuidString.prefix(8))"
+            )
+            undo.append((event.id, threat.trackID, before, key, recent[key]))
+            recent[key] = (confirmed, time)
+            events.append(event)
         }
 
         // Forget tracks that have stopped approaching, so coming back is news again.

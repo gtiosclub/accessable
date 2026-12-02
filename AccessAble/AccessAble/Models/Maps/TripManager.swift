@@ -40,6 +40,8 @@ actor TripManager: TripStateProviding {
     private let battery: BatteryMonitor?
     /// How many times the latest instruction is said again by itself (T49).
     private let repeats: RepeatSettings
+    /// Where a long stretch gets "In 250 feet, turn left…" before the usual cues; nil gives none.
+    private let advanceCueDistance: Double?
     private let now: @Sendable () -> Date
     private let clock: any Clock<Duration>
 
@@ -196,6 +198,7 @@ actor TripManager: TripStateProviding {
         savedTrips: SavedTripStore? = nil,
         battery: BatteryMonitor? = nil,
         repeats: RepeatSettings = RepeatSettings(),
+        advanceCueDistance: Double? = nil,
         now: @escaping @Sendable () -> Date = { .now },
         clock: any Clock<Duration> = ContinuousClock()
     ) {
@@ -212,6 +215,7 @@ actor TripManager: TripStateProviding {
         self.savedTrips = savedTrips
         self.battery = battery
         self.repeats = repeats
+        self.advanceCueDistance = advanceCueDistance
         self.now = now
         self.clock = clock
         states.send(TripState(phase: .planning, updatedAt: now()))
@@ -254,7 +258,7 @@ actor TripManager: TripStateProviding {
         turnHints = RouteLandmarks.turnHints(on: route, buildings: campusBuildings())
         let tracker = RouteProgressTracker(route: route, startedAt: now(),
                                            crossings: routeCrossings.map(\.distanceAlongRoute),
-                                           resumingAtStep: resumingAtStep)
+                                           resumingAtStep: resumingAtStep, advanceDistance: advanceCueDistance)
         self.tracker = tracker
         progress = tracker.state
         landmarkMatcher = LandmarkMatcher(
@@ -922,7 +926,8 @@ actor TripManager: TripStateProviding {
             routeCrossings = RouteCrossings.along(newRoute, crossings: campusCrossings())
             turnHints = RouteLandmarks.turnHints(on: newRoute, buildings: campusBuildings())
             let tracker = RouteProgressTracker(route: newRoute, startedAt: now(),
-                                               crossings: routeCrossings.map(\.distanceAlongRoute))
+                                               crossings: routeCrossings.map(\.distanceAlongRoute),
+                                               advanceDistance: advanceCueDistance)
             self.tracker = tracker
             progress = tracker.state
             missedTurnStep = nil
@@ -1068,6 +1073,9 @@ actor TripManager: TripStateProviding {
                               progress: RouteProgressTracker.Progress) -> AnnouncementEvent? {
         guard let route else { return nil }
         switch event {
+        case let .advance(step, distance):
+            // "In 250 feet, turn left onto Ferst Drive." A heads-up only: the prepare and the turn still come.
+            return maneuver(prepareText(step, on: route, in: distance), .normal, expiresIn: 8, key: "step-\(step)-advance")
         case let .prepare(step, distance):
             // stairs are a fall risk, so like a crossing they are said even with Important only, and wait out a
             // long start sentence
@@ -1094,6 +1102,10 @@ actor TripManager: TripStateProviding {
         case let .crossing(index):
             return maneuver(crossingText(routeCrossings[index]), .high, haptic: .attention, expiresIn: 8,
                             key: "crossing-\(index)")
+        case .turnedBack:
+            // turned round, by an obstacle or by mistake, and walking back the way they came
+            return maneuver("You're walking back the way you came. Turn around to continue your route.", .high,
+                            haptic: .wrongDirection, expiresIn: 10, key: "turned-back-\(generation)-\(progress.distanceRemaining.rounded())")
         case .wrongWay:
             let text = pathSentence().map { "You're walking away from the route. \($0)" }
                 ?? "You seem to be walking away from the route. Turn around."

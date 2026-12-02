@@ -7,7 +7,7 @@ struct GuidanceRecoveryTests {
     func aStopIsAnnouncedAndRestartedOnce() async throws {
         let guidance = FakeGuidance()
         let sink = RecordingSink()
-        let recovery = GuidanceRecovery()
+        let recovery = GuidanceRecovery(offGrace: .zero)
         recovery.hold(guidance, announcements: sink)
         try await guidance.waitForSubscribers(1)
 
@@ -28,7 +28,7 @@ struct GuidanceRecoveryTests {
     func runningAgainAllowsTheNextRestart() async throws {
         let guidance = FakeGuidance()
         let sink = RecordingSink()
-        let recovery = GuidanceRecovery()
+        let recovery = GuidanceRecovery(offGrace: .zero)
         recovery.hold(guidance, announcements: sink)
         try await guidance.waitForSubscribers(1)
 
@@ -48,7 +48,7 @@ struct GuidanceRecoveryTests {
     func aFailedRestartSaysCameraOffOnce() async throws {
         let guidance = FakeGuidance(restartFails: true)
         let sink = RecordingSink()
-        let recovery = GuidanceRecovery()
+        let recovery = GuidanceRecovery(offGrace: .zero)
         recovery.hold(guidance, announcements: sink)
         try await guidance.waitForSubscribers(1)
 
@@ -66,7 +66,7 @@ struct GuidanceRecoveryTests {
     func anInterruptionIsOffThenOn() async throws {
         let guidance = FakeGuidance()
         let sink = RecordingSink()
-        let recovery = GuidanceRecovery()
+        let recovery = GuidanceRecovery(offGrace: .zero)
         recovery.hold(guidance, announcements: sink)
         try await guidance.waitForSubscribers(1)
 
@@ -87,7 +87,7 @@ struct GuidanceRecoveryTests {
     func aCallTakingTheCameraIsSilent() async throws {
         let guidance = FakeGuidance()
         let sink = RecordingSink()
-        let recovery = GuidanceRecovery()
+        let recovery = GuidanceRecovery(offGrace: .zero)
         recovery.hold(guidance, announcements: sink)
         try await guidance.waitForSubscribers(1)
 
@@ -107,7 +107,7 @@ struct GuidanceRecoveryTests {
     func notComingBackAfterACallSaysCameraOff() async throws {
         let guidance = FakeGuidance()
         let sink = RecordingSink()
-        let recovery = GuidanceRecovery()
+        let recovery = GuidanceRecovery(offGrace: .zero)
         recovery.hold(guidance, announcements: sink)
         try await guidance.waitForSubscribers(1)
 
@@ -127,7 +127,7 @@ struct GuidanceRecoveryTests {
         let guidance = FakeGuidance()
         guidance.send(.stopped(reason: "earlier"))
         let sink = RecordingSink()
-        let recovery = GuidanceRecovery()
+        let recovery = GuidanceRecovery(offGrace: .zero)
         recovery.hold(guidance, announcements: sink)
         try await guidance.waitForSubscribers(1)
 
@@ -143,7 +143,7 @@ struct GuidanceRecoveryTests {
     func holdersShareOneWatchUntilTheLastLetsGo() async throws {
         let guidance = FakeGuidance()
         let sink = RecordingSink()
-        let recovery = GuidanceRecovery()
+        let recovery = GuidanceRecovery(offGrace: .zero)
         recovery.hold(guidance, announcements: sink)
         recovery.hold(guidance, announcements: sink)
         try await guidance.waitForSubscribers(1)
@@ -162,7 +162,7 @@ struct GuidanceRecoveryTests {
     func afterTheLastReleaseAStopDoesNothing() async throws {
         let guidance = FakeGuidance()
         let sink = RecordingSink()
-        let recovery = GuidanceRecovery()
+        let recovery = GuidanceRecovery(offGrace: .zero)
         recovery.hold(guidance, announcements: sink)
         try await guidance.waitForSubscribers(1)
 
@@ -174,10 +174,47 @@ struct GuidanceRecoveryTests {
         #expect(sink.keys.isEmpty)
     }
 
+    // ARKit losing the camera for a moment and getting it back says nothing either way
+    @Test(.timeLimit(.minutes(1)))
+    func aBriefDropoutIsSilent() async throws {
+        let guidance = FakeGuidance()
+        let sink = RecordingSink()
+        let recovery = GuidanceRecovery(offGrace: .seconds(1))
+        recovery.hold(guidance, announcements: sink)
+        try await guidance.waitForSubscribers(1)
+
+        guidance.send(.interrupted)
+        guidance.send(.recovering)
+        guidance.send(.running)
+        try await Task.sleep(for: .seconds(1.5))
+
+        #expect(sink.keys.isEmpty)
+        recovery.release()
+    }
+
+    // staying off past the grace is said, and so is coming back
+    @Test(.timeLimit(.minutes(1)))
+    func aLongDropoutIsOffThenOn() async throws {
+        let guidance = FakeGuidance()
+        let sink = RecordingSink()
+        let recovery = GuidanceRecovery(offGrace: .milliseconds(200))
+        recovery.hold(guidance, announcements: sink)
+        try await guidance.waitForSubscribers(1)
+
+        guidance.send(.interrupted)
+        await sink.waitFor("camera-off")
+        guidance.send(.recovering)
+        guidance.send(.running)
+        await sink.waitFor("camera-on")
+
+        #expect(sink.keys == ["camera-off", "camera-on"])
+        recovery.release()
+    }
+
     @Test
     func anExtraReleaseIsIgnored() async throws {
         let guidance = FakeGuidance()
-        let recovery = GuidanceRecovery()
+        let recovery = GuidanceRecovery(offGrace: .zero)
         recovery.release()
         recovery.hold(guidance, announcements: RecordingSink())
         try await guidance.waitForSubscribers(1)
@@ -194,7 +231,7 @@ struct GuidanceStatusMonitorTests {
     func theCameraScreenAloneStillRestartsOnce() async throws {
         let guidance = FakeGuidance()
         let sink = RecordingSink()
-        let monitor = GuidanceStatusMonitor(recovery: GuidanceRecovery(), announcements: sink)
+        let monitor = GuidanceStatusMonitor(recovery: GuidanceRecovery(offGrace: .zero), announcements: sink)
         monitor.watch(guidance)
         // the monitor's own subscription and the recovery's
         try await guidance.waitForSubscribers(2)
@@ -214,7 +251,7 @@ struct GuidanceStatusMonitorTests {
     func watchingAgainKeepsOneHold() async throws {
         let guidance = FakeGuidance()
         let sink = RecordingSink()
-        let recovery = GuidanceRecovery()
+        let recovery = GuidanceRecovery(offGrace: .zero)
         // the trip's hold, so the recovery is watching throughout
         recovery.hold(guidance, announcements: sink)
         try await guidance.waitForSubscribers(1)

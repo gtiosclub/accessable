@@ -170,6 +170,64 @@ struct AnnouncementEngineTests {
         #expect(await delivered.next()?.id == turn.id)
     }
 
+    // Everything is queued: a "Stop" goes first, but what was waiting is still said after it.
+    @Test(.timeLimit(.minutes(1)))
+    func aStopDoesNotDropWhatIsWaiting() async {
+        let haptics = GatedHaptics()
+        let engine = await makeEngine(haptics)
+        var delivered = engine.deliveredEvents().makeAsyncIterator()
+        let turn = AnnouncementEvent(category: .maneuver, priority: .high, text: "Turn left soon",
+                                     haptic: .turnLeft, source: .navigation, dedupKey: "turn")
+        await engine.submit(turn)
+        _ = await delivered.next()
+
+        let cafe = AnnouncementEvent(category: .landmark, priority: .normal, text: "Cafe on your right",
+                                     source: .navigation, dedupKey: "cafe")
+        let stop = warning(.stop, key: "Stop. Keep right.")
+        await engine.submit(cafe)
+        await engine.submit(stop)
+        await haptics.open()
+
+        // The Stop, then the turn it cut off, then the cafe that waited.
+        #expect(await delivered.next()?.id == stop.id)
+        #expect(await delivered.next()?.id == turn.id)
+        #expect(await delivered.next()?.id == cafe.id)
+    }
+
+    // An obstacle warning cuts in on a turn being said; the turn is said again after it.
+    @Test(.timeLimit(.minutes(1)))
+    func aCutOffTurnIsSaidAgainAfterTheWarning() async {
+        let haptics = GatedHaptics()
+        let engine = await makeEngine(haptics)
+        var delivered = engine.deliveredEvents().makeAsyncIterator()
+        let turn = AnnouncementEvent(category: .maneuver, priority: .high, text: "Turn left onto Ferst Drive",
+                                     haptic: .turnLeft, source: .navigation, dedupKey: "turn")
+        await engine.submit(turn)
+        _ = await delivered.next()
+
+        let pole = AnnouncementEvent(category: .hazard, priority: .high, text: "Pole ahead. Keep left.",
+                                     source: .obstacleDetection, dedupKey: "path-pole-0")
+        await engine.submit(pole)
+        await haptics.open()
+
+        #expect(await delivered.next()?.id == pole.id)
+        #expect(await delivered.next()?.id == turn.id)
+    }
+
+    @Test
+    func onlyWarningsCutIn() {
+        let turn = maneuver("Turn left")
+        let pole = AnnouncementEvent(category: .hazard, priority: .high, text: "Pole ahead.", source: .obstacleDetection)
+        let buzz = AnnouncementEvent(category: .hazard, priority: .high, text: "Pole ahead.", haptic: .obstacleNearer,
+                                     source: .obstacleDetection, hapticOnly: true)
+        let cafe = AnnouncementEvent(category: .landmark, priority: .high, text: "Cafe", source: .navigation)
+        #expect(AnnouncementEngine.interrupts(pole, turn))
+        #expect(AnnouncementEngine.interrupts(warning(.stop, key: "stop"), pole))
+        #expect(!AnnouncementEngine.interrupts(cafe, turn))
+        #expect(!AnnouncementEngine.interrupts(buzz, turn))
+        #expect(!AnnouncementEngine.interrupts(pole, pole))
+    }
+
     @Test
     func afterACallOrdinaryEventsAreDeliveredAgain() async {
         let engine = await makeEngine(RecordingHaptics())

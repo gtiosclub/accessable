@@ -93,6 +93,8 @@ private struct Logged: Equatable {
         switch event {
         case let .prepare(step, distance):
             self.event = .prepare(step: step, distance: (distance * 10).rounded() / 10)
+        case let .advance(step, distance):
+            self.event = .advance(step: step, distance: (distance * 10).rounded() / 10)
         case let .missedTurn(step, distance):
             self.event = .missedTurn(step: step, distanceBack: (distance * 10).rounded() / 10)
         default:
@@ -106,6 +108,7 @@ private func cueKinds(_ events: [Logged]) -> [Event] {
     events.map { logged in
         switch logged.event {
         case let .prepare(step, _): .prepare(step: step, distance: 0)
+        case let .advance(step, _): .advance(step: step, distance: 0)
         case let .missedTurn(step, _): .missedTurn(step: step, distanceBack: 0)
         default: logged.event
         }
@@ -117,8 +120,9 @@ private struct Walk {
     private(set) var logged: [Logged] = []
     private(set) var states: [RouteProgressTracker.Progress] = []
 
-    init(_ route: NavigationRoute, crossings: [Double] = []) {
-        tracker = RouteProgressTracker(route: route, startedAt: TripWalk.start, crossings: crossings)
+    init(_ route: NavigationRoute, crossings: [Double] = [], advanceDistance: Double? = nil) {
+        tracker = RouteProgressTracker(route: route, startedAt: TripWalk.start, crossings: crossings,
+                                       advanceDistance: advanceDistance)
     }
 
     var fixCount: Int { states.count }
@@ -1422,5 +1426,73 @@ struct RouteProgressTrackerFieldWalkTests {
             #expect(afterStart.map(\.event) == [.passedTurnConfirmation(step: 2)])
             #expect(try #require(walk.states.last).nextStepIndex == 3)
         }
+    }
+}
+
+/// The 250-foot heads-up on a long stretch, before the usual cues.
+struct RouteAdvanceCueTests {
+    @Test
+    func aLongStretchGetsAHeadsUpAt250FeetBeforeTheUsualCues() throws {
+        var walk = Walk(try cornerRoute(), advanceDistance: RouteProgressTracker.advanceDistance)
+        walk.feed(onRoute(TripWalk.distances(from: 0, to: 296)))
+        let kinds = cueKinds(walk.logged)
+        #expect(kinds.prefix(3) == [.advance(step: 1, distance: 0), .prepare(step: 1, distance: 0), .now(step: 1)])
+        let advance = try #require(walk.logged.first)
+        guard case let .advance(_, distance) = advance.event else { Issue.record("not an advance"); return }
+        #expect(abs(distance - RouteProgressTracker.advanceDistance) < 2)
+    }
+
+    @Test
+    func withoutTheSettingThereIsNoHeadsUp() throws {
+        var walk = Walk(try cornerRoute())
+        walk.feed(onRoute(TripWalk.distances(from: 0, to: 296)))
+        #expect(!cueKinds(walk.logged).contains(.advance(step: 1, distance: 0)))
+    }
+
+    // right after the previous turn's cues, a heads-up would only crowd them
+    @Test
+    func aShortStretchHasNone() throws {
+        let route = try syntheticRoute([(0, 85, .depart, "Walk north."), (90, 100, .turnRight, "Turn right.")])
+        var walk = Walk(route, advanceDistance: RouteProgressTracker.advanceDistance)
+        walk.feed(onRoute(TripWalk.distances(from: 0, to: 81)))
+        #expect(!cueKinds(walk.logged).contains(.advance(step: 1, distance: 0)))
+        #expect(cueKinds(walk.logged).contains(.prepare(step: 1, distance: 0)))
+    }
+}
+
+/// Turning round and walking back along the route, as on the walk recorded on 1 December: 50 m along, then 75 m back
+/// past the start with the banner still counting down to the turn ahead.
+struct RouteTurnedBackTests {
+    private func turnedBack(_ walk: Walk) -> [Logged] {
+        walk.logged.filter { if case .turnedBack = $0.event { true } else { false } }
+    }
+
+    @Test
+    func walkingBackTheWayYouCameIsSaidOnce() throws {
+        var walk = Walk(try cornerRoute())
+        walk.feed(onRoute(TripWalk.distances(from: 0, to: 50)))
+        walk.feed(onRoute(stride(from: 49, through: 0, by: -1.4).map { $0 }))
+        let warnings = turnedBack(walk)
+        #expect(warnings.count == 1)
+        guard case let .turnedBack(back)? = warnings.first?.event else { return }
+        #expect(back >= 15 && back < 20)
+    }
+
+    @Test
+    func backOnCourseItCanBeSaidAgain() throws {
+        var walk = Walk(try cornerRoute())
+        walk.feed(onRoute(TripWalk.distances(from: 0, to: 50)))
+        walk.feed(onRoute(stride(from: 49, through: 25, by: -1.4).map { $0 }))
+        walk.feed(onRoute(TripWalk.distances(from: 26, to: 80)))
+        walk.feed(onRoute(stride(from: 79, through: 50, by: -1.4).map { $0 }))
+        #expect(turnedBack(walk).count == 2)
+    }
+
+    @Test
+    func steppingBackAFewMetresIsNotTurningBack() throws {
+        var walk = Walk(try cornerRoute())
+        walk.feed(onRoute(TripWalk.distances(from: 0, to: 50)))
+        walk.feed(onRoute([47, 45, 44, 44, 46, 49, 52]))
+        #expect(turnedBack(walk).isEmpty)
     }
 }

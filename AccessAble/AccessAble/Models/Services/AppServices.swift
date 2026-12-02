@@ -173,7 +173,8 @@ struct AppServices: Sendable {
             recorder: services.tripRecorder,
             savedTrips: services.savedTrips,
             battery: BatteryMonitor(battery: DeviceBattery()),
-            repeats: services.repeatSettings
+            repeats: services.repeatSettings,
+            advanceCueDistance: RouteProgressTracker.advanceDistance
         )
 
         let analyzer = scene as? ARSceneAnalyzer

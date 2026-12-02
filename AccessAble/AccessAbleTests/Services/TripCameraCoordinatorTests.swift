@@ -368,7 +368,7 @@ struct TripCameraCoordinatorTests {
 struct TripGuidanceRecoveryTests {
     private let guidance = FakeGuidance()
     private let sink = RecordingSink()
-    private let recovery = GuidanceRecovery()
+    private let recovery = GuidanceRecovery(offGrace: .zero)
     private let trip = SteppedTrip()
 
     private func startRunning() -> Task<Void, Never> {
@@ -489,7 +489,7 @@ struct TripAimingHelpTests {
     private let aimingHelp = AimingHelpSetting()
 
     private static let unlocked = GeoTrackingUpdate(
-        state: .localizing, accuracy: .undetermined, timestamp: .now, stateReason: .visualLocalizationFailed
+        state: .localizing, accuracy: .undetermined, timestamp: .now, stateReason: .devicePointedTooLow
     )
     private static let locked = GeoTrackingUpdate(state: .localized, accuracy: .high, timestamp: .now, stateReason: nil)
 

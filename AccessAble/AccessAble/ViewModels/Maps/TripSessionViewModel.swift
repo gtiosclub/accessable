@@ -216,6 +216,8 @@ final class TripSessionViewModel {
     }
 
     func add(_ announcement: TripAnnouncement) {
+        // The same event again (said again after something cut it off) keeps its one bar.
+        guard !announcements.contains(where: { $0.id == announcement.id }) else { return }
         announcements.append(announcement)
         if announcements.count > Self.visibleAnnouncementLimit {
             announcements.removeFirst(announcements.count - Self.visibleAnnouncementLimit)
@@ -263,6 +265,7 @@ final class TripSessionViewModel {
             group.addTask { await directions.start() }
             group.addTask { await self.startWhenRouteIsReady() }
             group.addTask { await self.showAnnouncements(from: services.announcements) }
+            group.addTask { await self.dropUnheardAnnouncements(from: services.announcements) }
             group.addTask {
                 for await question in services.trip.reportQuestions() {
                     await self.askAbout(question)
@@ -324,12 +327,22 @@ final class TripSessionViewModel {
         }
     }
 
+    /// The screen shows what is said, and only that: a blind user can't use a bar that was
+    /// never spoken. Silent events (a buzz, or a cleared path stopping one) get no bar.
     private func showAnnouncements(from engine: any AnnouncementEngineProtocol) async {
         for await event in engine.deliveredEvents() {
-            guard !event.text.isEmpty else { continue }
+            guard !event.text.isEmpty, !event.hapticOnly else { continue }
             if event.category == .hazard { lastWarning = event.text }
             lastSaid = event.text
-            add(TripAnnouncement(text: event.text, kind: event.category == .hazard ? .warning : .info))
+            add(TripAnnouncement(id: event.id, text: event.text, kind: event.category == .hazard ? .warning : .info))
+        }
+    }
+
+    /// A bar whose speech was cut off by a warning goes, so the screen never shows what wasn't
+    /// heard. An ordinary announcement cut off is said again, and its bar comes back with it.
+    private func dropUnheardAnnouncements(from engine: any AnnouncementEngineProtocol) async {
+        for await end in engine.finishedEvents() where end.wasInterrupted {
+            announcements.removeAll { $0.id == end.id }
         }
     }
 

@@ -163,7 +163,7 @@ struct SidewalkGuide: Sendable {
     /// "Road close on your right" is not repeated for this long.
     var edgeRepeatInterval: TimeInterval = 15
     /// "You may be in the road" repeats this often while it lasts.
-    var inRoadRepeatInterval: TimeInterval = 6
+    var inRoadRepeatInterval: TimeInterval = 15
     var curbRepeatInterval: TimeInterval = 15
     var announcementLifetime: TimeInterval = 2
 

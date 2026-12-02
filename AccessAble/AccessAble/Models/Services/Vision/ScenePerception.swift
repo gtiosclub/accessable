@@ -131,6 +131,10 @@ final class ScenePerception: Sendable {
     private let speechBudget = Mutex(SpeechBudget())
     /// Slower than this, in metres per second, counts as standing still.
     private let walkingSpeed: Float = 0.3
+    /// The camera's forward direction below this vertical component (about 53° below level)
+    /// sees only the user's feet and the floor at them: the floor and the shoes read as
+    /// obstacles, so path warnings wait until the phone is raised.
+    private let lookingDownBelow: Float = -0.8
     /// What the Live screen is doing; decides which stages run and what is spoken.
     private let liveMode = Mutex(LiveMode.walk)
     /// Trips read signs in Walk too, so Maps can match building names to the route (LAND-5).
@@ -357,7 +361,10 @@ final class ScenePerception: Sendable {
                 )
             }
             path = plan
-            blockedAhead = BlockedAhead(distance: plan.blockedDistance)
+            blockedAhead = BlockedAhead(
+                distance: plan.blockedDistance,
+                position: plan.blockedDistance.map { heading.origin + heading.forward * $0 }
+            )
             diagnostics.path = plan
 
             // What the sensor could see sideways at each distance, for naming walls.
@@ -477,15 +484,18 @@ final class ScenePerception: Sendable {
             case .ahead, .behind: nil
             }
         })
+        // Pointing at the user's feet: nothing in view is ahead of them, so no obstacle warning.
+        let isLookingDown = cameraQualityInput.forwardY < lookingDownBelow
         var announcements = announcer.withLock {
             // Band indices mean different distances under a new filter, so start over.
             if filterChanged { $0 = ObstacleAnnouncer() }
             $0.alertFilter = filter
             let events = $0.announcements(
-                for: detections.map { ObstacleAlertInput(detection: $0, isInPath: inPath.contains($0.id)) },
+                for: isLookingDown ? [] : detections.map { ObstacleAlertInput(detection: $0, isInPath: inPath.contains($0.id)) },
+                // Kerbs and drop-offs still count: looking down is when a step right ahead shows.
                 hazards: hazards,
-                path: path,
-                blockedAhead: blockedAhead,
+                path: isLookingDown ? nil : path,
+                blockedAhead: isLookingDown ? nil : blockedAhead,
                 at: frame.timestamp,
                 isUserMoving: isUserMoving,
                 now: .now,
@@ -606,6 +616,10 @@ final class ScenePerception: Sendable {
         // Outside Walk only "Stop" gets through from the obstacle announcers.
         announcements = announcements.filter(mode.admits)
         announcements = speechBudget.withLock { $0.admit(announcements, at: frame.timestamp) }
+        // A warning the budget held back is undone, so the announcer tries it again next frame:
+        // it is said once per obstacle, and a dropped one would otherwise never be heard.
+        announcer.withLock { $0.delivered(announcements) }
+        approach.withLock { $0.delivered(announcements) }
 
         let observation = SceneObservation(
             timestamp: .now,

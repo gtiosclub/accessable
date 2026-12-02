@@ -9,7 +9,8 @@ import Foundation
 /// - A spoken event within `minimumGap` of the last one is dropped unless it is more urgent
 ///   than that one was, or is a hazard following something that wasn't. "Stop" always gets
 ///   through.
-/// - Haptic-only events never use up the gap, since they say nothing.
+/// - Haptic-only events never use up the gap, since they say nothing, and a silent cue (no
+///   buzz either) always gets through.
 /// - "Straight ahead now" is the answer to the instruction just given, so the gap since that
 ///   instruction doesn't hold it back.
 struct SpeechBudget: Sendable {
@@ -25,14 +26,18 @@ struct SpeechBudget: Sendable {
     mutating func admit(_ events: [AnnouncementEvent], at time: TimeInterval) -> [AnnouncementEvent] {
         // max(by:) keeps the first of equals, so ties go to the order the announcers ran in,
         // except that a hazard beats anything else as urgent.
+        // A silent cue (a cleared path stopping its warning's buzz) says nothing and always goes:
+        // held back, the buzz would carry on over a clear path.
+        let silent = events.filter { $0.hapticOnly && $0.haptic == nil }
         let spoken = events.filter { !$0.hapticOnly }.max { rank($0) < rank($1) }
         if let spoken, isAllowed(spoken, at: time) {
             lastSpoken = time
             lastPriority = spoken.priority
             lastWasHazard = spoken.category == .hazard
-            return [spoken]
+            return silent + [spoken]
         }
-        return events.filter(\.hapticOnly).max { $0.priority < $1.priority }.map { [$0] } ?? []
+        let buzz = events.filter { $0.hapticOnly && $0.haptic != nil }.max { $0.priority < $1.priority }
+        return silent + (buzz.map { [$0] } ?? [])
     }
 
     private func rank(_ event: AnnouncementEvent) -> Int {

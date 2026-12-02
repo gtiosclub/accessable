@@ -57,6 +57,9 @@ final class HomeViewModel {
         await services.announcements.repeatLast()
     }
 
-    private func receive(_ event: AnnouncementEvent) { lastAnnouncement = event }
+    /// Only what is spoken is shown: no banner for a silent or buzz-only event.
+    private func receive(_ event: AnnouncementEvent) {
+        if !event.hapticOnly { lastAnnouncement = event }
+    }
     private func receive(_ state: TripState) { tripState = state }
 }

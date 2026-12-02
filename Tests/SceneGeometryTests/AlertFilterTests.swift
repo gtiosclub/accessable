@@ -358,7 +358,7 @@ struct PreciseAdviceTests {
 
     @Test("without a measured offset it says only which way")
     func noOffset() {
-        #expect(SpokenPhrasing.sidestep(nil, ahead: 2, side: "left") == "Go left.")
+        #expect(SpokenPhrasing.sidestep(nil, ahead: 2, side: "left") == "Keep left.")
     }
 
     @Test("Stop gives the instruction, not the name")

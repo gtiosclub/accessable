@@ -292,12 +292,14 @@ final class TripRecorder: Sendable {
 
     private static func describe(_ event: RouteProgressTracker.GuidanceEvent) -> String {
         switch event {
+        case let .advance(step, distance): "advance(\(step),\(format(distance)))"
         case let .prepare(step, distance): "prepare(\(step),\(format(distance)))"
         case let .now(step): "now(\(step))"
         case let .passedTurnConfirmation(step): "passedTurn(\(step))"
         case let .missedTurn(step, distance): "missedTurn(\(step),\(format(distance)))"
         case let .crossing(index): "crossing(\(index))"
         case .wrongWay: "wrongWay"
+        case let .turnedBack(distanceBack): "turnedBack(\(format(distanceBack)))"
         case .offRoute: "offRoute"
         case .backOnRoute: "backOnRoute"
         case .arrived: "arrived"

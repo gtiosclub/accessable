@@ -15,11 +15,15 @@ actor AnnouncementEngine: AnnouncementEngineProtocol {
     private var current: AnnouncementEvent?
     /// The current event's speech was stopped for another or a pause.
     private var isCurrentInterrupted = false
+    /// The current event was cut off by an obstacle warning and goes back in the queue.
+    private var requeuesCurrent = false
     private var last: AnnouncementEvent?
     private var recentKeys: [String: Date] = [:]
  
     private let dedupWindow: TimeInterval = 4
-    private let defaultStaleness: TimeInterval = 5
+    /// An ordinary event with no expiry of its own waits in the queue this long at most. Events
+    /// whose timing matters ("Turn left now") carry their own `expiresAt`.
+    private let defaultStaleness: TimeInterval = 30
  
     init(speech: SpeechOutput, haptics: any HapticRendering, callSettings: CallerSettings = CallerSettings()) {
         self.speech = speech
@@ -56,6 +60,7 @@ actor AnnouncementEngine: AnnouncementEngineProtocol {
         isPaused = true
         queue.removeAll()
         if current != nil { isCurrentInterrupted = true }
+        requeuesCurrent = false
         await speech.stop()
         await haptics.stop()
     }
@@ -78,10 +83,10 @@ actor AnnouncementEngine: AnnouncementEngineProtocol {
     }
     // Queue
  
+    /// Everything is queued and said in turn, nothing dropped to make room. Only an obstacle or
+    /// hazard warning cuts in on what is being said (see `interrupts`), and what it cut off is
+    /// said again after it.
     private func enqueue(_ event: AnnouncementEvent) async {
-        if event.priority == .critical {
-            queue.removeAll { $0.priority <= .normal }
-        }
         // Urgency first. A hazard goes ahead of anything else as urgent (a turn, a system
         // message): obstacle warnings are short-lived and said once, so waiting behind a
         // sentence can mean never being said at all. Only then, among events of the same
@@ -96,9 +101,11 @@ actor AnnouncementEngine: AnnouncementEngineProtocol {
         } ?? queue.endIndex
         queue.insert(event, at: index)
  
-        if event.priority == .critical, let current, current.priority < .critical {
+        if let current, Self.interrupts(event, current) {
             isCurrentInterrupted = true
-            await speech.stop() // drain() moves on to the critical event right away
+            // An ordinary announcement isn't lost to the warning; a warning that is superseded is.
+            requeuesCurrent = current.category != .hazard
+            await speech.stop() // drain() moves on to the warning right away
         }
         if !isDraining {
             isDraining = true
@@ -106,10 +113,22 @@ actor AnnouncementEngine: AnnouncementEngineProtocol {
         }
     }
  
+    /// Whether `event` cuts off `current` rather than waiting for it: an obstacle or hazard
+    /// warning that is spoken cuts in on anything that isn't one, and "Stop" on anything less
+    /// urgent.
+    static func interrupts(_ event: AnnouncementEvent, _ current: AnnouncementEvent) -> Bool {
+        // A buzz or silent cue has nothing to say, so nothing to cut in for.
+        guard !event.hapticOnly else { return false }
+        if event.priority == .critical, current.priority < .critical { return true }
+        let isWarning = event.category == .hazard && event.priority >= .high && !event.hapticOnly
+        return isWarning && current.category != .hazard
+    }
+
     private func drain() async {
         while let event = nextFreshEvent() {
             current = event
             isCurrentInterrupted = false
+            requeuesCurrent = false
             last = event
             delivered.send(event)
             let buzzes = event.haptic != nil && profile.channels.contains(.haptics)
@@ -119,12 +138,23 @@ actor AnnouncementEngine: AnnouncementEngineProtocol {
                 // "Path clear": a warning buzz still looping would say the opposite.
                 await haptics.stop()
             }
-            if profile.channels.contains(.speech), !(event.hapticOnly && buzzes) {
-                await speech.speak(event.text, rate: profile.speechRate, interrupting: event.priority == .critical,
+            // A haptic-only event with no haptic is a silent cue, e.g. a cleared path stopping a buzz.
+            // Cut off (or paused) while its haptic played, before speech began: stopping speech
+            // then did nothing, so it isn't started now; if it goes back in the queue, it is said then.
+            if profile.channels.contains(.speech), !isCurrentInterrupted,
+               !(event.hapticOnly && (buzzes || event.haptic == nil)) {
+                let cutsIn = event.priority == .critical || (event.category == .hazard && event.priority >= .high)
+                await speech.speak(event.text, rate: profile.speechRate, interrupting: cutsIn,
                                    volume: CallAnnouncementPolicy.volume(for: event, duringCall: isInCall,
                                                                        preferences: callSettings.preferences))
             }
             current = nil
+            if requeuesCurrent, !isStale(event) {
+                // Said again once the warning that cut it off has been said.
+                let index = queue.firstIndex { $0.category != .hazard && $0.priority <= event.priority } ?? queue.endIndex
+                queue.insert(event, at: index)
+            }
+            requeuesCurrent = false
             finished.send(FinishedAnnouncement(id: event.id, wasInterrupted: isCurrentInterrupted, isIdle: queue.isEmpty))
         }
         isDraining = false

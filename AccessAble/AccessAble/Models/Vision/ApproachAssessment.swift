@@ -93,6 +93,19 @@ struct ApproachTuning: Sendable {
     /// 1.5 s "Stop" bar; seen from 25 m there are two seconds to act. Beyond LiDAR's reach the
     /// distance is the camera-only estimate (T33), good to roughly a fifth at that range.
     var vehicleMaximumDistance: Float = 25
+    /// The least speed when the distance is a camera-only estimate (T33), which wobbles
+    /// with the box: at night or with the phone moving, a parked bike's estimate can drift
+    /// at walking pace.
+    var estimatedMinimumSpeed: Float = 1.3
+    /// The gap must actually be closing this fast, in metres per second: something walking
+    /// across far ahead, or keeping pace, isn't approaching.
+    var minimumClosingSpeed: Float = 0.5
+    /// The motion must have been followed for this long. Over less, a few centimetres of
+    /// jitter is a velocity.
+    var minimumTrackTime: TimeInterval = 0.3
+    /// A person gets less margin than a vehicle: people see the user and step round, so only
+    /// someone heading into the user's own path is worth a warning, not someone passing by.
+    var personMissMargin: Float = 0.1
     /// Labels `vehicleMaximumDistance` applies to.
     var vehicleLabels: Set<String> = ["bicycle", "motorcycle", "car", "bus", "truck", "train", "scooter"]
 
@@ -116,8 +129,6 @@ func approachThreats(
     corridor: WalkingCorridor,
     tuning: ApproachTuning = .default
 ) -> [ApproachThreat] {
-    let reach = corridor.width / 2 + tuning.missMargin
-
     var threats: [ApproachThreat] = []
     for detection in detections {
         guard let trackID = detection.trackID,
@@ -125,8 +136,13 @@ func approachThreats(
               let motion = motions[trackID]
         else { continue }
 
+        guard motion.timeSpan >= tuning.minimumTrackTime else { continue }
         let speed = motion.groundSpeed()
-        guard speed >= tuning.minimumSpeed else { continue }
+        let isEstimated = if case .estimated = detection.distanceAccuracy { true } else { false }
+        let minimumSpeed = isEstimated ? tuning.estimatedMinimumSpeed : tuning.minimumSpeed
+        guard speed >= minimumSpeed else { continue }
+        let isPerson = detection.label.lowercased() == "person"
+        let reach = corridor.width / 2 + (isPerson ? tuning.personMissMargin : tuning.missMargin)
 
         let relativePosition = motion.position - corridor.origin
         let distance = simd_length(relativePosition)
@@ -140,7 +156,7 @@ func approachThreats(
 
         // Already past its nearest point, or too far off to act on.
         guard approach.time >= 0, approach.time <= tuning.maximumTimeToApproach else { continue }
-        guard approach.missDistance <= reach else { continue }
+        guard approach.missDistance <= reach, approach.closingSpeed >= tuning.minimumClosingSpeed else { continue }
 
         threats.append(ApproachThreat(
             trackID: trackID,

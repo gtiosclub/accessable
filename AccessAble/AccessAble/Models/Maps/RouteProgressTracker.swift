@@ -17,6 +17,8 @@ struct RouteProgressTracker {
     }
 
     enum GuidanceEvent: Equatable, Sendable {
+        /// A heads-up on a long stretch: the step is `distance` metres ahead, about 250 feet. Before its `.prepare`.
+        case advance(step: Int, distance: Double)
         /// The step is `distance` metres ahead along the route.
         case prepare(step: Int, distance: Double)
         /// Make the step's maneuver now.
@@ -32,6 +34,9 @@ struct RouteProgressTracker {
         case crossing(index: Int)
         /// Moving away from the route at the start without making progress along it.
         case wrongWay
+        /// Walking back along the route, `distanceBack` metres behind the furthest point reached: turned round, as at
+        /// an obstacle, and heading back the way they came. Said once; again only after the user is back on course.
+        case turnedBack(distanceBack: Double)
         case offRoute
         case backOnRoute
         /// Always alone and last: later fixes are ignored.
@@ -81,6 +86,7 @@ struct RouteProgressTracker {
     private var hasArrived = false
 
     private var prepareDone: [Bool]
+    private var advanceDone: [Bool]
     private var nowDone: [Bool]
     private var missedTurnDone: [Bool]
     private var crossingDone: [Bool]
@@ -92,6 +98,9 @@ struct RouteProgressTracker {
     private var rejoinSince: Date?
     private var wrongWayOrigin: (coordinate: GeoCoordinate, progress: Double, offset: Double)?
     private var wrongWayDone = false
+    /// Consecutive fixes behind progress on the route's line, and whether `.turnedBack` has been said for this time.
+    private var turnedBackRun = 0
+    private var turnedBackDone = false
 
     // the trip's first fix can be a few seconds older than the trip; anything older is a cached position
     private static let maximumFixAgeAtStart: TimeInterval = 5
@@ -121,6 +130,15 @@ struct RouteProgressTracker {
     /// A stairs step always gets its `.prepare` once it is this close, however short its leg, whatever steps come
     /// before it, and even inside `nowDistance`, where it comes just before the `.now`.
     static let prepareDistance: Double = 40
+    /// Metres before a step that its `.advance` falls due: 250 feet, about a minute of walking, so a long stretch
+    /// isn't silent until the turn is close. What the app uses; a tracker gets one only when given it.
+    static let advanceDistance: Double = 76.2
+    /// This tracker's `.advance` distance; nil gives none.
+    private let advanceAt: Double?
+    // the advance is only for a leg this long, so it isn't heard right after the previous turn's cues
+    private static let minimumAdvanceLeg: Double = 100
+    // nor when the prepare is about to follow anyway
+    private static let advanceGapBeforePrepare: Double = 15
     /// Metres before a step that its `.now` falls due: about 6 s of walking, time to hear the cue and turn. Steps this
     /// close together are cued together.
     static let nowDistance: Double = 8
@@ -171,6 +189,20 @@ struct RouteProgressTracker {
     private static let wrongWayRetreat: Double = 5
     private static let wrongWayProgress: Double = 3
     private static let wrongWayWindow: Double = 40
+    // behind the furthest point reached by more than GPS noise and a few steps of standing about: walking back
+    private static let turnedBackDistance: Double = 15
+    // on the route's own line, not merely near it
+    private static let turnedBackLateral: Double = 12
+    // the route behind fits the fix this much better than the route ahead of progress does
+    private static let turnedBackFitMargin: Double = 8
+    // fixes in a row, so one stray fix behind isn't a warning
+    private static let turnedBackFixes = 2
+    // back within this of the furthest point reached: on course again, so the warning can be given again
+    private static let turnedBackRearm: Double = 5
+    // only fixes this precise count: GPS wandering while the user stands still mustn't read as walking back
+    private static let turnedBackMaximumAccuracy: Double = 10
+    // how many segments behind progress are searched
+    private static let turnedBackSegments = 6
     // close enough to find the entrance from the arrival description
     private static let arrivalDistance: Double = 10
     // a raw fix near the end counts only when precise and near the end of the route, so a loop that ends where it
@@ -181,14 +213,18 @@ struct RouteProgressTracker {
     /// - Parameter resumingAtStep: For a trip resumed after the app closed, the step that was next. The user is then
     ///   somewhere along the route, perhaps far past where its forward window and progress gate could follow them
     ///   to, so the first usable fix near the route places them: see `Placement`.
-    init(route: NavigationRoute, startedAt: Date, crossings: [Double] = [], resumingAtStep: Int? = nil) {
+    /// - Parameter advanceDistance: Where a long stretch gets its `.advance` heads-up; nil, the default, gives none.
+    init(route: NavigationRoute, startedAt: Date, crossings: [Double] = [], resumingAtStep: Int? = nil,
+         advanceDistance: Double? = nil) {
         self.route = route
+        advanceAt = advanceDistance
         self.crossings = crossings
         self.startedAt = startedAt
         straightOnBearings = route.steps.map { Self.straightOnBearing(at: $0.coordinateIndex, on: route) }
         progressTime = startedAt
         nextStepIndex = min(1, route.steps.count - 1)
         prepareDone = Array(repeating: false, count: route.steps.count)
+        advanceDone = prepareDone
         nowDone = prepareDone
         missedTurnDone = prepareDone
         crossingDone = Array(repeating: false, count: crossings.count)
@@ -203,6 +239,10 @@ struct RouteProgressTracker {
             // their own warning on the first fix
             prepareDone[nextStepIndex] = true
         }
+        if resumingAtStep == nil, let advanceDistance, distance(toStep: nextStepIndex) <= advanceDistance {
+            // the start announcement says how far it is too
+            advanceDone[nextStepIndex] = true
+        }
     }
 
     /// Metres from the route start to the vertex of the last step passed, the start before the first.
@@ -214,6 +254,7 @@ struct RouteProgressTracker {
     /// repeat it.
     mutating func markPrepared(step: Int) {
         prepareDone[step] = true
+        advanceDone[step] = true
     }
 
     /// Gives the step's `.now` again on a later fix, for a caller that couldn't deliver it, as when paused meanwhile.
@@ -233,7 +274,7 @@ struct RouteProgressTracker {
     /// Ignores a fix that is invalid, not newer than the last one, cached from before the trip, or less precise than
     /// 25 m.
     ///
-    /// With `emitsCues` false, as while paused, progress and off-route state still update, but no `.prepare`, `.now`,
+    /// With `emitsCues` false, as while paused, progress and off-route state still update, but no `.advance`, `.prepare`, `.now`,
     /// `.passedTurnConfirmation`, `.missedTurn`, `.wrongWay` or `.crossing` is emitted or used up, so the right cue
     /// still fires once cues resume. `.offRoute`, `.backOnRoute` and `.arrived` are always emitted.
     mutating func update(with sample: LocationSample, emitsCues: Bool = true) -> Update {
@@ -274,6 +315,7 @@ struct RouteProgressTracker {
             if emitsCues {
                 if isWrongWay(sample, at: projection) { events.append(.wrongWay) }
                 if let missedTurn = missedTurn(sample, at: projection) { events.append(missedTurn) }
+                if let back = turnedBack(sample, at: projection) { events.append(.turnedBack(distanceBack: back)) }
             } else {
                 missedTurnRun = nil
             }
@@ -417,6 +459,35 @@ struct RouteProgressTracker {
         previousProgress = progress
         progress = projection.distanceAlongRoute
         progressTime = sample.timestamp
+    }
+
+    /// How far behind the furthest point reached the user is, when they are walking back along the route: on its line
+    /// behind progress, where the route ahead fits them worse. A route that comes back along the same street isn't
+    /// this: walking its return leg, the leg ahead fits as well as the one behind. nil otherwise, and once said until
+    /// the user is back near the furthest point.
+    private mutating func turnedBack(_ sample: LocationSample, at projection: RouteProjection) -> Double? {
+        let current = segment(containing: progress)
+        let behind = route.projection(of: sample.coordinate,
+                                      segments: max(current - Self.turnedBackSegments, 0)..<current + 1)
+        let back = progress - behind.distanceAlongRoute
+        if back <= Self.turnedBackRearm, abs(behind.sideOffset) <= Self.turnedBackLateral {
+            turnedBackRun = 0
+            turnedBackDone = false
+            return nil
+        }
+        let walkingBack = sample.horizontalAccuracy <= Self.turnedBackMaximumAccuracy
+            && back >= Self.turnedBackDistance
+            && abs(behind.sideOffset) <= max(Self.turnedBackLateral, sample.horizontalAccuracy)
+            && (progress - projection.distanceAlongRoute >= Self.turnedBackDistance
+                || abs(projection.sideOffset) >= abs(behind.sideOffset) + Self.turnedBackFitMargin)
+        guard walkingBack else {
+            turnedBackRun = 0
+            return nil
+        }
+        turnedBackRun += 1
+        guard !turnedBackDone, turnedBackRun >= Self.turnedBackFixes else { return nil }
+        turnedBackDone = true
+        return back
     }
 
     private mutating func isWrongWay(_ sample: LocationSample, at projection: RouteProjection) -> Bool {
@@ -641,6 +712,12 @@ struct RouteProgressTracker {
         let isDue = leg(before: index) >= Self.minimumPrepareLeg
             ? remaining <= Self.prepareDistance
             : isFirstSight && remaining <= Self.shortLegPrepareDistance
+        if let advanceAt, !advanceDone[index], !prepareDone[index], allowsPrepare(index),
+           leg(before: index) >= Self.minimumAdvanceLeg,
+           remaining <= advanceAt, remaining > Self.prepareDistance + Self.advanceGapBeforePrepare {
+            advanceDone[index] = true
+            events.append(.advance(step: index, distance: remaining))
+        }
         if !prepareDone[index], allowsPrepare(index), remaining > Self.nowDistance, isDue,
            route.steps[index].kind != .stairs {
             prepareDone[index] = true
