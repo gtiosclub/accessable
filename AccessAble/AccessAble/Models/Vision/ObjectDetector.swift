@@ -15,6 +15,9 @@ import ImageIO
 let hazardLabels: Set<String> = Set([
     "bench", "bicycle", "bus", "car", "chair", "couch", "dining table", "fire hydrant",
     "motorcycle", "parking meter", "potted plant", "suitcase", "truck",
+    // Also on the floor in the way, and the only warning a phone without LiDAR can give.
+    "bed", "toilet", "refrigerator", "oven", "backpack", "handbag", "umbrella", "skateboard",
+    "dog", "cat", "horse",
 ]).union(OutdoorClasses.hazards)
 
 /// What `ScenePerception` needs from an object-detection model, so another model drops in

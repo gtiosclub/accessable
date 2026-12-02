@@ -115,39 +115,34 @@ func distanceRange(
 
 /// What to make of a LiDAR distance for a recognized object, given how big its box is.
 enum DepthSizeVerdict: Equatable, Sendable {
-    /// The distance fits the object's size: use it.
+    /// Use the measured distance.
     case useDepth
-    /// LiDAR hit something nearer than the object (a pole in front of a distant person):
-    /// place the object by its size instead. Whatever is nearer is the geometry's to find.
-    case useSizeEstimate
-    /// A person or vehicle the wrong size for where it is: most likely not one at all
-    /// (a mannequin, a reflection, a bin read as a car). Dropped.
+    /// A person the wrong size for where they are: a poster, a mannequin or a reflection.
+    /// Dropped.
     case reject
 }
 
-/// Labels a size mismatch rejects: the commonest false alarms, and the ones whose warnings
-/// matter most when they are real, so being sure of them is worth a missed frame.
+/// People and vehicles, the commonest false alarms. The tracker wants more sightings of these
+/// before it believes them.
 let sizeCheckedLabels: Set<String> = ["person", "bicycle", "motorcycle", "car", "bus", "truck", "train", "scooter"]
 
 /// Whether `measured` metres fits a box whose size alone says the object is `sizeRange` away
 /// (`distanceRange(box:orientation:prior:intrinsics:)`). Adapted from Resonate's
 /// `ObjectCatalog.sizeFits` (chimkenIJ/resonate).
 ///
-/// The fit is loose (`tolerance`), because priors are ranges and boxes are rough; it is only
-/// meant to catch the gross mismatches. Without a range (no prior for the label, or the box
-/// touches the frame edge) the measurement stands.
+/// Only ever rejects, and only a person measured far beyond what their box allows: at that
+/// distance the box would make them a giant, which a poster or a reflection is. Everything
+/// else keeps its measurement:
+/// - nearer than the size says is a person seen only in part (behind a table, sitting), whose
+///   short box overstates the distance, or something in front of them. Either way the near
+///   distance is the one to warn at.
+/// - a vehicle too big for its class (a box truck called "car") is still a vehicle.
 func judgeDepth(
     _ measured: Float,
     label: String,
     sizeRange: ClosedRange<Float>?,
-    tolerance: ClosedRange<Float> = 0.4 ... 1.8
+    tolerance: Float = 1.8
 ) -> DepthSizeVerdict {
-    guard let sizeRange, measured.isFinite, measured > 0 else { return .useDepth }
-    let nearest = sizeRange.lowerBound * tolerance.lowerBound
-    let farthest = sizeRange.upperBound * tolerance.upperBound
-    if (nearest ... farthest).contains(measured) || !sizeCheckedLabels.contains(label.lowercased()) { return .useDepth }
-    // Far nearer than its size says: something stands in front of it.
-    if measured < nearest { return .useSizeEstimate }
-    // Far beyond: at that distance the box would make it a giant.
-    return .reject
+    guard let sizeRange, measured.isFinite, measured > 0, label.lowercased() == "person" else { return .useDepth }
+    return measured > sizeRange.upperBound * tolerance ? .reject : .useDepth
 }

@@ -233,10 +233,11 @@ struct ObstacleAnnouncerTests {
             step: 1,
             announcer: &announcer
         )
-        // Right holds for a second (the debounce) before it replaces left, and is said once.
-        #expect(events.map(\.count) == [0, 1, 0, 1, 0, 0, 0, 0, 0, 0])
+        // Right has to hold, and the last warning be 3 s old, before it replaces left; then
+        // it is said once.
+        #expect(events.map(\.count) == [0, 1, 0, 0, 1, 0, 0, 0, 0, 0])
         #expect(events[1].first?.text == "Obstacle ahead. One step left.")
-        #expect(events[3].first?.text == "Obstacle ahead. One step right.")
+        #expect(events[4].first?.text == "Obstacle ahead. One step right.")
         #expect(announcer.currentWarning?.side == .right)
     }
 
@@ -251,9 +252,8 @@ struct ObstacleAnnouncerTests {
             step: 1,
             announcer: &announcer
         )
-        // The change of side is said when it holds, then "Stop" as the user walks on.
-        #expect(events.map(\.count) == [0, 1, 0, 1, 1, 0])
-        #expect(events[3].first?.text == "Obstacle ahead. One step right.")
+        // The change of side waits for the gap, and "Stop" as the user walks on carries it.
+        #expect(events.map(\.count) == [0, 1, 0, 0, 1, 0])
         #expect(events[4].first?.text == "Stop. One step right.")
     }
 

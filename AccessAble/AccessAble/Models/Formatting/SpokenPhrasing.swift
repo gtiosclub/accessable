@@ -130,6 +130,10 @@ enum SpokenPhrasing {
         "dog", "cat", "horse", "stroller", "wheelchair",
     ]
 
+    /// Stationary things whose name changes what to do: stairs are climbed or gone down with
+    /// a handrail, not stepped round.
+    static let stairLabels: Set<String> = ["stairs", "stairway", "steps", "escalator"]
+
     /// What a warning calls something in the path. Anything that stays put is "Obstacle",
     /// unless its shape named it ("Wall", "Pole"): a model calls the same bollard a post one
     /// frame and a fire hydrant the next, and a wrong name makes a right warning sound wrong.
@@ -137,7 +141,7 @@ enum SpokenPhrasing {
     /// Descriptions the user asks for (Describe, Ask AI) still use the model's own label.
     static func warningName(for detection: Detection) -> String {
         let label = detection.label.lowercased()
-        let name = movingLabels.contains(label) || Detection.genericLabels.contains(label)
+        let name = movingLabels.contains(label) || Detection.genericLabels.contains(label) || stairLabels.contains(label)
             ? detection.label
             : Detection.obstacleLabel
         return name.prefix(1).uppercased() + name.dropFirst()
@@ -187,6 +191,15 @@ enum SpokenPhrasing {
         let name = warningName(for: detection)
         let place = placeInPath(detection.bearing)
         let isPerson = detection.label.lowercased() == "person"
+        // Stairs the model saw before depth measured the flight: the way on is usually up or
+        // down them, so the instruction is the handrail, not a way round.
+        if stairLabels.contains(detection.label.lowercased()) {
+            if priority == .critical { return "Stop. \(name) \(place). Find the edge and the handrail before going on." }
+            let distance = detection.distance.map {
+                ", " + hedgedDistance($0, accuracy: detection.distanceAccuracy, usesMetricUnits: usesMetricUnits)
+            } ?? ""
+            return "\(name) \(place)\(priority == .normal ? distance : ""). Slow down and find the handrail."
+        }
         if priority == .critical {
             if let advice = advice(for: path, bearing: detection.bearing, critical: true, passSide: passSide) {
                 return "Stop. \(advice)"

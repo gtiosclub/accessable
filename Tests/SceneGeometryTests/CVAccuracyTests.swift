@@ -59,11 +59,40 @@ struct StairDetectorTests {
     func mergingReplacesRisers() {
         let kerb = ElevationHazard(type: .stepDown, distance: 0.6, heightChange: -0.12)
         let risers = [1.0, 1.3, 1.6].map { ElevationHazard(type: .stepDown, distance: $0, heightChange: -0.17) }
-        let flight = ElevationHazard(type: .stairsDown, distance: 1.0, heightChange: -0.85)
+        let flight = StairFlight(hazard: ElevationHazard(type: .stairsDown, distance: 1.0, heightChange: -0.85), span: 1.0 ... 1.9)
 
         let merged = mergingStairs(flight, into: [kerb] + risers)
-        #expect(merged.map(\.type) == [.stepDown, .stairsDown])
+        #expect(merged.map(\.type) == [ElevationHazardType.stepDown, .stairsDown])
         #expect(mergingStairs(nil, into: risers) == risers)
+    }
+
+    @Test("a drop-off past a flight is never merged away, nor a step the other way")
+    func mergingKeepsWhatIsNotARiser() {
+        let flight = StairFlight(hazard: ElevationHazard(type: .stairsUp, distance: 1.0, heightChange: 0.85), span: 1.0 ... 2.2)
+        let edge = ElevationHazard(type: .dropOff, distance: 3.5, heightChange: -0.4)
+        let stepDown = ElevationHazard(type: .stepDown, distance: 1.5, heightChange: -0.12)
+        let riser = ElevationHazard(type: .stepUp, distance: 1.3, heightChange: 0.17)
+        let past = ElevationHazard(type: .stepUp, distance: 3.0, heightChange: 0.12)
+
+        let merged = mergingStairs(flight, into: [riser, stepDown, past, edge])
+        #expect(merged.map(\.type) == [ElevationHazardType.stairsUp, .stepDown, .stepUp, .dropOff])
+    }
+
+    @Test("a flight going up is found from a profile tall enough to hold it")
+    func stairsUpThroughTheProfiler() throws {
+        // Five 17 cm risers on 28 cm treads from 1 m: 85 cm up, past the 30 cm ground limit.
+        let floor = Plane3D(normal: [0, 1, 0], point: [0, -1.4, 0])
+        let corridor = WalkingCorridor(origin: .zero, forward: [0, 0, -1], right: [1, 0, 0], width: 1, maxDistance: 4)
+        var points: [SIMD3<Float>] = []
+        for z in stride(from: Float(0.5), through: 3.5, by: 0.02) {
+            let step = z < 1 ? 0 : min(Int((z - 1) / 0.28) + 1, 5)
+            for x in stride(from: Float(-0.25), through: 0.25, by: 0.05) {
+                points.append([x, -1.4 + Float(step) * 0.17, -z])
+            }
+        }
+        #expect(detectStairFlight(samples: groundProfile(points: points, floor: floor, corridor: corridor)) == nil)
+        let flight = try #require(detectStairFlight(samples: groundProfile(points: points, floor: floor, corridor: corridor, tuning: .stairs)))
+        #expect(flight.hazard.type == .stairsUp)
     }
 
     @Test("stairs going down are the stairs surface, for descriptions")
@@ -108,19 +137,19 @@ struct DepthSizeCheckTests {
         #expect(judgeDepth(4.4, label: "person", sizeRange: personRange) == .useDepth)
     }
 
-    @Test("LiDAR far nearer than the size says hit something in front: use the size")
-    func somethingInFront() {
-        #expect(judgeDepth(1.0, label: "person", sizeRange: personRange) == .useSizeEstimate)
+    @Test("a person seen only above a table is warned about where LiDAR measures them")
+    func partlyHiddenPersonKeepsDepth() {
+        #expect(judgeDepth(1.0, label: "person", sizeRange: personRange) == .useDepth)
     }
 
     @Test("a person far beyond what their box allows is not a person")
     func impossibleSizeIsRejected() {
         #expect(judgeDepth(12, label: "person", sizeRange: personRange) == .reject)
-        #expect(judgeDepth(12, label: "car", sizeRange: personRange) == .reject)
     }
 
-    @Test("furniture is never rejected for its size, and no prior means no check")
-    func onlyPeopleAndVehiclesAreChecked() {
+    @Test("a vehicle too big for its class is still a vehicle; furniture is never judged")
+    func onlyPeopleAreRejected() {
+        #expect(judgeDepth(12, label: "car", sizeRange: personRange) == .useDepth)
         #expect(judgeDepth(12, label: "chair", sizeRange: personRange) == .useDepth)
         #expect(judgeDepth(12, label: "person", sizeRange: nil) == .useDepth)
     }
@@ -371,5 +400,184 @@ struct BlockedStretchTests {
         }
         // 6 seconds: the first, then at most one per newObstacleInterval.
         #expect(count <= 3)
+    }
+}
+
+@Suite("Review fixes: nothing detected and left unsaid")
+struct DetectedButUnsaidTests {
+    private func input(
+        _ label: String, at distance: Double, bearing: Double = 0, track: UUID? = UUID(),
+        position: SIMD3<Float>? = nil, origin: Detection.Origin = .model
+    ) -> ObstacleAlertInput {
+        ObstacleAlertInput(
+            detection: Detection(
+                trackID: track, label: label, confidence: 0.9, boundingBox: CGRect(x: 0.4, y: 0.4, width: 0.2, height: 0.3),
+                distance: distance, bearing: RelativeBearing(degrees: bearing), origin: origin, isHazard: true,
+                worldPosition: position ?? [0, 0, -Float(distance)]
+            ),
+            isInPath: true
+        )
+    }
+
+    private let mapClear = BlockedAhead(distance: nil, position: nil)
+
+    @Test("a chair the model sees in the path is said even when the map hasn't marked it")
+    func recognizedObjectOverridesClearMap() {
+        var announcer = ObstacleAnnouncer()
+        let chair = input("chair", at: 2)
+        let events = (0 ..< 3).flatMap {
+            announcer.announcements(for: [chair], hazards: [], blockedAhead: mapClear, at: Double($0) * 0.1)
+        }
+        #expect(events.count == 1)
+    }
+
+    @Test("a shape-only obstacle the map doesn't confirm is still left to the map")
+    func geometricSpeckleStaysFiltered() {
+        var announcer = ObstacleAnnouncer()
+        let speckle = input(Detection.obstacleLabel, at: 2, origin: .geometric)
+        let events = (0 ..< 3).flatMap {
+            announcer.announcements(for: [speckle], hazards: [], blockedAhead: mapClear, at: Double($0) * 0.1)
+        }
+        #expect(events.isEmpty)
+    }
+
+    @Test("turning the phone at the same wall does not make it a new obstacle")
+    func sweepingAWallIsOneWall() {
+        var announcer = ObstacleAnnouncer()
+        var said = 0
+        for frame in 0 ..< 100 {
+            // A wall 2 m ahead: the map's blocked point slides along it as the phone sweeps 30°
+            // each way, and the wall stays inside the Stop band.
+            let angle = sin(Double(frame) / 10) * 0.5
+            let point = SIMD3<Float>(Float(sin(angle)) * 2, 0, -Float(cos(angle)) * 2)
+            said += announcer.announcements(
+                for: [], hazards: [], blockedAhead: BlockedAhead(distance: 2.0, position: point),
+                at: Double(frame) * 0.1, isUserMoving: true
+            ).filter { !$0.hapticOnly }.count
+        }
+        #expect(said == 1)
+    }
+
+    @Test("a way round that flips for a moment is not said; one that holds is")
+    func sideFlipNeedsToHold() {
+        var announcer = ObstacleAnnouncer()
+        let track = UUID()
+        var said: [String] = []
+        for frame in 0 ..< 80 {
+            // Ahead of a pole whose bearing jitters across the middle for 4 s, then settles left.
+            let bearing: Double = frame < 40 ? (frame % 2 == 0 ? 4 : -4) : 8
+            said += announcer.announcements(for: [input("pole", at: 2, bearing: bearing, track: track, position: [0, 0, -2])],
+                                            hazards: [], at: Double(frame) * 0.1)
+                .filter { !$0.hapticOnly }.map(\.text)
+        }
+        #expect(said.count <= 2, "\(said)")
+    }
+
+    @Test("the outline stays on what was said while a new obstacle waits its turn")
+    func outlineFollowsSpeech() throws {
+        var announcer = ObstacleAnnouncer()
+        let table = UUID()
+        for frame in 0 ..< 3 {
+            _ = announcer.announcements(for: [input("table", at: 1, track: table, position: [0, 0, -1])], hazards: [], at: Double(frame) * 0.1)
+        }
+        #expect(announcer.currentWarning?.trackID == table)
+        // A planter 2 m further on takes over within the 3 s new-obstacle interval: not yet said.
+        _ = announcer.announcements(for: [input("obstacle", at: 1, track: UUID(), position: [2, 0, -3])], hazards: [], at: 0.5)
+        #expect(announcer.currentWarning?.trackID == table)
+    }
+
+    @Test("a frame the stair detector misses doesn't let 'Step down' through after the flight")
+    func stairsHoldBackTheirRisers() {
+        var announcer = ObstacleAnnouncer()
+        let flight = ElevationHazard(type: .stairsDown, distance: 2.5, heightChange: -0.85)
+        let riser = ElevationHazard(type: .stepDown, distance: 2.5, heightChange: -0.17)
+        var texts: [String] = []
+        for frame in 0 ..< 20 {
+            let hazards = frame % 4 == 3 ? [riser] : [flight]
+            texts += announcer.announcements(for: [], hazards: hazards, at: Double(frame) * 0.1).map(\.text)
+        }
+        #expect(!texts.contains { $0.hasPrefix("Step down") }, "\(texts)")
+        #expect(texts.contains { $0.contains("Stairs going down") })
+    }
+
+    @Test("stairs the model names are called stairs, with the handrail")
+    func modelStairsKeepTheirName() {
+        let stairs = Detection(label: "stairs", confidence: 0.9, boundingBox: CGRect(x: 0.4, y: 0.4, width: 0.2, height: 0.3),
+                               distance: 3, bearing: .ahead, origin: .model, isHazard: true)
+        #expect(SpokenPhrasing.warningName(for: stairs) == "Stairs")
+        #expect(SpokenPhrasing.guidance(for: stairs, priority: .high, path: nil).hasSuffix("Slow down and find the handrail."))
+        #expect(SpokenPhrasing.guidance(for: stairs, priority: .critical, path: nil)
+            == "Stop. Stairs ahead. Find the edge and the handrail before going on.")
+    }
+}
+
+@Suite("Review fixes: tracker and depth")
+struct TrackerAndDepthFixTests {
+    private func detection(_ label: String, at distance: Double, origin: Detection.Origin = .model) -> Detection {
+        Detection(label: label, confidence: 0.9, boundingBox: CGRect(x: 0.4, y: 0.3, width: 0.2, height: 0.4),
+                  distance: distance, origin: origin, isHazard: true)
+    }
+
+    @Test("something within 1.5 m, or found by depth alone, is passed on the first frame")
+    func nearAndGeometricPassAtOnce() {
+        var tracker = ObjectTracker()
+        #expect(tracker.update([detection("chair", at: 1.0)], at: 0).count == 1)
+        var other = ObjectTracker()
+        #expect(other.update([detection(Detection.obstacleLabel, at: 3, origin: .geometric)], at: 0).count == 1)
+        var far = ObjectTracker()
+        #expect(far.update([detection("chair", at: 3)], at: 0).isEmpty)
+    }
+
+    @Test("on a phone running at one frame a second, a chair is still confirmed")
+    func slowFramesStillConfirm() {
+        var tracker = ObjectTracker()
+        var output: [Detection] = []
+        for frame in 0 ..< 4 { output = tracker.update([detection("chair", at: 3)], at: Double(frame)) }
+        #expect(output.count == 1)
+    }
+
+    @Test("smoothed depth is kept only where this frame's depth agrees")
+    func smoothedTrailIsDropped() {
+        let raw = DepthMap(width: 3, height: 1, values: [2.0, 2.0, 1.2])
+        let smoothed = DepthMap(width: 3, height: 1, values: [2.02, 1.5, 1.25])
+        let kept = smoothed.agreeing(with: raw)
+        #expect(kept[0, 0] == 2.02)
+        #expect(kept[1, 0] == nil)
+        #expect(kept[2, 0] == 1.25)
+    }
+}
+
+@Suite("Passive verbosity: the first warning heard still says what to do")
+struct PassiveVerbosityTests {
+    @Test("a far warning the engine won't speak is undone, so the nearer one is a sentence, not a buzz")
+    func farWarningRefusedThenSpoken() throws {
+        var announcer = ObstacleAnnouncer()
+        announcer.alertFilter = AlertFilter(minimumDanger: .medium, maximumDistance: 4)
+        var profile = GuidanceProfile.blind
+        profile.verbosity = .passive
+        var budget = SpeechBudget()
+        let track = UUID()
+        var heard: [AnnouncementEvent] = []
+        for frame in 0 ..< 60 {
+            let distance = 3.8 - Double(frame) * 0.05
+            let chair = ObstacleAlertInput(
+                detection: Detection(
+                    trackID: track, label: "chair", confidence: 0.9, boundingBox: CGRect(x: 0.4, y: 0.4, width: 0.2, height: 0.3),
+                    distance: distance, bearing: .ahead, origin: .model, isHazard: true, worldPosition: [0, 0, -Float(distance)]
+                ),
+                isInPath: true
+            )
+            // As ScenePerception does: what the engine won't speak isn't passed on.
+            let events = announcer.announcements(for: [chair], hazards: [], at: Double(frame) * 0.1, isUserMoving: true)
+                .filter(profile.allows)
+            let passed = budget.admit(events, at: Double(frame) * 0.1)
+            announcer.delivered(passed)
+            heard += passed
+        }
+        let first = try #require(heard.first)
+        #expect(!first.hapticOnly)
+        #expect(first.priority >= .high)
+        // The obstacle and what to do about it: "Obstacle ahead. Keep right."
+        #expect(first.text.split(separator: ".").count >= 2, "\(first.text)")
     }
 }

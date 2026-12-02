@@ -16,7 +16,10 @@ import simd
 ///
 /// A track is confirmed once it has been seen in `confirmHits` of the last `window` frames
 /// (`cautiousConfirmHits` for people and vehicles, the commonest false alarms), and only
-/// confirmed tracks are returned: one frame of a wrong detection says nothing. Its label is
+/// confirmed tracks are returned: one frame of a wrong detection says nothing. Two kinds pass
+/// at once, tracked but not held back: geometric obstacles, which the depth itself measured
+/// and the announcer confirms again, and anything within `immediateDistance`, where the
+/// frames a confirmation takes are the frames there are to stop in. Its label is
 /// the one it has been seen as most often, and a new label must outvote the current one, so a
 /// stray guess can't rename it. A specific label always beats a generic one.
 ///
@@ -36,8 +39,13 @@ struct ObjectTracker: Sendable {
     /// The same for `cautiousLabels`.
     var cautiousConfirmHits = 4
     var cautiousLabels: Set<String> = sizeCheckedLabels
-    /// An unconfirmed track not seen for this long, in seconds, is dropped.
+    /// Detections this near, in metres, are passed on unconfirmed.
+    var immediateDistance: Double = 1.5
+    /// An unconfirmed track not seen for this long, in seconds, is dropped; longer when frames
+    /// come slowly (`slowFrameAllowance` frame gaps), so a hot or throttled phone still
+    /// confirms things.
     var maximumAge: TimeInterval = 0.6
+    var slowFrameAllowance: Double = 2.5
     /// A confirmed one is kept longer, so a few missed frames don't make it a new object
     /// that has to be confirmed (and announced) all over again.
     var confirmedMaximumAge: TimeInterval = 1.5
@@ -59,6 +67,9 @@ struct ObjectTracker: Sendable {
     }
 
     private var tracks: [UUID: Track] = [:]
+    private var lastUpdate: TimeInterval?
+    /// The recent gap between frames, smoothed.
+    private var frameGap: TimeInterval = 0
 
     init() {}
 
@@ -72,8 +83,15 @@ struct ObjectTracker: Sendable {
     /// - Returns: the detections whose tracks are confirmed, in their original order, each
     ///   with `trackID` and the track's label.
     mutating func update(_ detections: [Detection], at timestamp: TimeInterval) -> [Detection] {
+        if let lastUpdate, timestamp > lastUpdate {
+            let gap = timestamp - lastUpdate
+            frameGap = frameGap == 0 ? gap : frameGap + (gap - frameGap) * 0.3
+        }
+        lastUpdate = timestamp
+        let unconfirmedAge = max(maximumAge, frameGap * slowFrameAllowance)
+        let confirmedAge = max(confirmedMaximumAge, frameGap * slowFrameAllowance * 2)
         tracks = tracks.filter { _, track in
-            timestamp - track.lastSeen <= (track.isConfirmed ? confirmedMaximumAge : maximumAge)
+            timestamp - track.lastSeen <= (track.isConfirmed ? confirmedAge : unconfirmedAge)
         }
 
         var candidates: [(score: Double, trackID: UUID, index: Int)] = []
@@ -109,7 +127,8 @@ struct ObjectTracker: Sendable {
             )
             observe(detection, into: &track, at: timestamp)
             tracks[id] = track
-            guard track.isConfirmed else { continue }
+            let passesAtOnce = detection.origin != .model || (detection.distance ?? .infinity) <= immediateDistance
+            guard track.isConfirmed || passesAtOnce else { continue }
             var tracked = detection
             tracked.trackID = id
             tracked.label = track.label

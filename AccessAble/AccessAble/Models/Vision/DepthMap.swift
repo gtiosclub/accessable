@@ -93,3 +93,17 @@ extension DepthMap {
         self.init(width: width, height: height, values: values)
     }
 }
+
+extension DepthMap {
+    /// This (smoothed) map, kept only where it agrees with `raw`, this frame's own depth, to
+    /// within `tolerance` metres. Smoothing averages a few frames, so something moving leaves
+    /// a trail behind where it is now: there the two disagree, and the pixel is left out
+    /// rather than read as a bump in the ground. A map of a different size is returned as is.
+    func agreeing(with raw: DepthMap, within tolerance: Float = 0.10) -> DepthMap {
+        guard raw.width == width, raw.height == height else { return self }
+        let kept = zip(values, raw.values).map { smoothed, measured in
+            !smoothed.isNaN && !measured.isNaN && abs(smoothed - measured) <= tolerance ? smoothed : .nan
+        }
+        return DepthMap(width: width, height: height, values: kept)
+    }
+}

@@ -306,6 +306,16 @@ protocol AnnouncementSink { func submit(_ event: AnnouncementEvent) async }
       became "Stop. Obstacle ahead. Turn slowly to find a clear way." Kerbs, stairs, approaches,
       crowds, road and street signals all end with an instruction (`ActionableWarningTests`).
     - *One limiter.* The announcer's own minimum interval went; `SpeechBudget` is the only gate.
+    - *Nothing detected and left unsaid.* A recognized object in the path counts even where the
+      occupancy map is still clear (geometric obstacles stay the map's to judge). A new
+      obstacle in a path that never cleared is said. What the engine won't speak (Passive
+      verbosity) isn't counted as said. The outline only ever follows what was spoken about.
+    - *Review fixes.* Stairs going up get their own taller ground profile; merging a flight
+      removes only its own risers, never a drop-off. Only people are rejected for size, and a
+      near reading always stands. The tracker passes geometric and near (< 1.5 m) detections at
+      once and stretches its ages on slow frames. Smoothed depth is used only where raw depth
+      agrees, so moving people leave no ghost steps. A side change must hold 1 s; a map-only
+      wall swept by the phone is one wall; a flight's own risers are muted while it is warned.
 
 ## Task status (T1–T20, T31)
 

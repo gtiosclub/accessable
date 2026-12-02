@@ -41,9 +41,25 @@ struct StairTuning: Sendable {
     init() {}
 }
 
+/// A flight of stairs: the hazard to announce, and how far along the profile it runs.
+struct StairFlight: Equatable, Sendable {
+    /// `.stairsUp` or `.stairsDown`, at the distance where the ground first leaves its level.
+    let hazard: ElevationHazard
+    /// From the first riser to the end of the last bin that belongs to the flight, in metres.
+    let span: ClosedRange<Float>
+}
+
 /// The nearest flight of stairs in `samples`, as a `.stairsUp` or `.stairsDown` hazard at the
 /// distance where the ground first leaves its level; nil when there is none.
 func detectStairs(samples: [GroundSample], tuning: StairTuning = .default) -> ElevationHazard? {
+    detectStairFlight(samples: samples, tuning: tuning)?.hazard
+}
+
+/// The same, with the flight's extent, which `mergingStairs` needs.
+///
+/// Stairs going up rise past `GroundProfileTuning.maxGroundHeight` within two risers, so
+/// give this a profile built with a higher limit (`GroundProfileTuning.stairs`).
+func detectStairFlight(samples: [GroundSample], tuning: StairTuning = .default) -> StairFlight? {
     let usable = samples
         .filter { $0.forwardDistance.isFinite && $0.height.isFinite }
         .sorted { $0.forwardDistance < $1.forwardDistance }
@@ -83,10 +99,10 @@ func detectStairs(samples: [GroundSample], tuning: StairTuning = .default) -> El
             else { continue }
             // The flight starts where the ground first leaves the level it was at.
             let leaves = (i + 1 ... j).first { abs(bins[$0].height - bins[i].height) > tuning.startChange } ?? i
-            return ElevationHazard(
-                type: rise > 0 ? .stairsUp : .stairsDown,
-                distance: max(first.forwardDistance, bins[leaves].start),
-                heightChange: rise
+            let start = max(first.forwardDistance, bins[leaves].start)
+            return StairFlight(
+                hazard: ElevationHazard(type: rise > 0 ? .stairsUp : .stairsDown, distance: start, heightChange: rise),
+                span: start ... max(start, bins[j].start + tuning.binWidth)
             )
         }
     }
@@ -107,13 +123,13 @@ private func isStepped(_ samples: [GroundSample], from start: Float, to end: Flo
     return measured >= 6 && jumps >= 2 && flat >= jumps
 }
 
-/// `hazards` with a flight of stairs in place of the risers it is made of: the single steps
-/// from where the flight starts on are dropped, and anything nearer is kept.
-func mergingStairs(_ stairs: ElevationHazard?, into hazards: [ElevationHazard]) -> [ElevationHazard] {
-    guard let stairs else { return hazards }
-    let kept = hazards.filter { hazard in
-        hazard.distance < stairs.distance - 0.15
-            || !(hazard.type == .stepUp || hazard.type == .stepDown || hazard.type == .dropOff)
-    }
-    return (kept + [stairs]).sorted { $0.distance < $1.distance }
+/// `hazards` with a flight of stairs in place of the risers it is made of: single steps in the
+/// flight's direction, inside its span, are dropped. A drop-off is never dropped, and nor is
+/// anything before or past the flight: the landing's edge, a kerb at the bottom.
+func mergingStairs(_ flight: StairFlight?, into hazards: [ElevationHazard], margin: Float = 0.15) -> [ElevationHazard] {
+    guard let flight else { return hazards }
+    let riser: ElevationHazardType = flight.hazard.type == .stairsUp ? .stepUp : .stepDown
+    let within = (flight.span.lowerBound - margin) ... (flight.span.upperBound + margin)
+    let kept = hazards.filter { !($0.type == riser && within.contains($0.distance)) }
+    return (kept + [flight.hazard]).sorted { $0.distance < $1.distance }
 }

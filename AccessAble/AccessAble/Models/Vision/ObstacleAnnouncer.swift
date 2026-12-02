@@ -230,6 +230,10 @@ struct ObstacleAnnouncer: Sendable {
     /// Advice is debounced: a direction has to hold for `adviceStableFor` to replace the
     /// current one, so the map's momentary opinions never reach the user.
     private var stableDirection: ClearDirection?
+    /// The side the advice currently sends the user and since when, so a change of side is
+    /// only said once it has held for `adviceStableFor`.
+    private var currentSideValue: TurnSide?
+    private var currentSideSince: TimeInterval = -.infinity
     private var pendingDirection: ClearDirection?
     private var pendingSince: TimeInterval = -.infinity
     private var hazards: [ElevationHazardType: BandState] = [:]
@@ -250,8 +254,9 @@ struct ObstacleAnnouncer: Sendable {
     /// How near a warned place something must be to be the same obstacle, in metres. LiDAR
     /// places a pole to well inside this; the next obstacle along is usually farther.
     var samePlaceRadius: Float = 1
-    /// How long a warned place is remembered.
-    var placeMemory: TimeInterval = 30
+    /// How long a warned place is remembered. Kept short: past this, the same obstacle met
+    /// again is worth being told about again.
+    var placeMemory: TimeInterval = 12
 
     /// The state from just before the last path warning was emitted, so it can be undone if that
     /// warning never reached the user (`delivered(_:)`): with one warning per obstacle, a
@@ -361,7 +366,9 @@ struct ObstacleAnnouncer: Sendable {
                 isStop: isStop,
                 advice: SpokenPhrasing.advice(for: advicePath, bearing: subject.bearing, critical: isStop, passSide: .judged(passSide))
                     .map { $0.trimmingCharacters(in: CharacterSet(charactersIn: ".")) },
-                trackID: subject.trackID,
+                // The outline goes round what was spoken about. While a different obstacle
+                // waits to be said, it isn't outlined.
+                trackID: path.lastSpokenTrack,
                 side: side(of: advicePath) ?? spokenPassSide,
                 offset: advicePath?.clearDirection == .blocked ? nil : advicePath?.sidestep
             ))
@@ -473,7 +480,7 @@ struct ObstacleAnnouncer: Sendable {
         }
         let inPath = candidates.filter(isAudible)
 
-        // The map decides whether the path is blocked; detections say what by.
+        // The map decides whether the path is blocked by geometry; detections say what by.
         var distance: Float? = if let blockedAhead {
             blockedAhead.distance
         } else {
@@ -484,6 +491,15 @@ struct ObstacleAnnouncer: Sendable {
         if let blocked = distance, blockedAhead != nil {
             let there = candidates.filter { abs(Float($0.detection.cautiousDistance!) - blocked) <= subjectTolerance }
             if !there.isEmpty, !there.contains(where: isAudible) { distance = nil }
+        }
+        // Something the model recognized in the path, measured, and the tracker believed,
+        // counts even where the map has nothing yet: the map needs several looks before a
+        // cell is occupied, and misses what LiDAR returns little from (a table's thin
+        // pedestal, a dark bin, glass). Geometric obstacles stay the map's to judge, since
+        // they come from the same depth and the map is what filters their speckle.
+        if blockedAhead != nil,
+           let recognized = inPath.first(where: { $0.detection.origin == .model })?.detection.cautiousDistance.map(Float.init) {
+            distance = min(distance ?? recognized, recognized)
         }
         if let distance {
             if let match = inPath.first(where: { abs(Float($0.detection.cautiousDistance!) - distance) <= subjectTolerance }) {
@@ -520,6 +536,9 @@ struct ObstacleAnnouncer: Sendable {
 
         guard let band = path.band else {
             passSide = nil
+            // The next obstacle's way round is its own, not this one's held over.
+            stableDirection = nil
+            pendingDirection = nil
             // The corridor is clear. Say so once if the user was warned or told which way to
             // go, then start over.
             guard path.announcedBand != nil else { return nil }
@@ -575,7 +594,13 @@ struct ObstacleAnnouncer: Sendable {
         let sameAsLastSpoken: Bool = {
             if let track = subject.trackID, track == path.lastSpokenTrack { return true }
             if let here = subject.worldPosition, let there = path.lastSpokenPosition {
-                return simd_distance(here, there) <= samePlaceRadius
+                // The map's own blockage has no track, and its position is the point on the
+                // walking line where the map is blocked: turning the phone slides it along a
+                // wall. Matched loosely, by angle more than by metres.
+                let isLoose = subject.trackID == nil || path.lastSpokenTrack == nil
+                // A 30° sweep either way moves it by about its own distance.
+                let radius = isLoose ? max(samePlaceRadius, Float(subject.distance ?? 0)) : samePlaceRadius
+                return simd_distance(here, there) <= radius
             }
             return true
         }()
@@ -586,7 +611,14 @@ struct ObstacleAnnouncer: Sendable {
             && !(subject.worldPosition.map { position in
                 warnedPlaces.contains { simd_distance($0.position, position) <= samePlaceRadius && $0.side == currentSide && $0.side != nil }
             } ?? false)
+        if currentSide != currentSideValue {
+            currentSideValue = currentSide
+            currentSideSince = time
+        }
+        // The other side from the one said, once it has held: a box's bearing jitters across
+        // the middle, and each flip would otherwise be said.
         let sideChanged = seenNow && currentSide != nil && path.spokenSide != nil && currentSide != path.spokenSide
+            && time - currentSideSince >= adviceStableFor && time - path.lastSpoken >= newObstacleInterval
         // One warning per obstacle, with the way round. It is said again when the way round is
         // new or has changed, and when the user keeps going towards it: into "Stop", or still
         // closing in once there. A nearer band in between with nothing new to say is a buzz.
@@ -688,6 +720,16 @@ struct ObstacleAnnouncer: Sendable {
             if hazard.distance < (nearest[hazard.type]?.distance ?? .infinity) {
                 nearest[hazard.type] = hazard
             }
+        }
+
+        // While a flight is being warned about, its own risers are not warned about one by one:
+        // a frame the stair detector misses would otherwise let "Step down" through after
+        // "Stairs going down". Drop-offs and anything nearer than the flight still are.
+        for (flight, riser) in [(ElevationHazardType.stairsDown, ElevationHazardType.stepDown), (.stairsUp, .stepUp)] {
+            let state = self.hazards[flight]
+            guard let start = nearest[flight]?.distance ?? (state?.band != nil ? state?.lastDistance : nil),
+                  let step = nearest[riser], step.distance >= start - 0.3 else { continue }
+            nearest[riser] = nil
         }
 
         var events: [AnnouncementEvent] = []

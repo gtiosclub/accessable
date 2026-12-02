@@ -79,6 +79,7 @@ final class RuntimeSettings: Sendable {
         var phoneAimingHelp = true
         var usesMetricUnits = true
         var routeSide: TurnSide?
+        var guidanceProfile: GuidanceProfile?
     }
     
     private let state = Mutex(State())
@@ -99,5 +100,12 @@ final class RuntimeSettings: Sendable {
     var routeSide: TurnSide? {
         get { state.withLock { $0.routeSide } }
         set { state.withLock { $0.routeSide = newValue } }
+    }
+
+    /// The same profile the announcement engine has, so the camera knows before counting a
+    /// warning as said whether the engine will speak it at all (`GuidanceProfile.allows`).
+    var guidanceProfile: GuidanceProfile? {
+        get { state.withLock { $0.guidanceProfile } }
+        set { state.withLock { $0.guidanceProfile = newValue } }
     }
 }

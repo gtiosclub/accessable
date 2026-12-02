@@ -18,6 +18,7 @@ final class AppViewModel {
             services.distanceSettings.units = profile.distanceUnits
             // Camera speech follows the same Distance Units as trips and search (T48).
             services.runtimeSettings.usesMetricUnits = profile.distanceUnits.system() == .metric
+            services.runtimeSettings.guidanceProfile = profile
             Self.applyHaptics(profile)
             services.descriptionSettings.profile = profile
             services.repeatSettings.autoRepeat = profile.autoRepeat
@@ -95,6 +96,7 @@ final class AppViewModel {
         self.services.alertSettings.soundCues = profile.channels.contains(.spatialAudio)
         self.services.distanceSettings.units = profile.distanceUnits
         self.services.runtimeSettings.usesMetricUnits = profile.distanceUnits.system() == .metric
+        self.services.runtimeSettings.guidanceProfile = profile
         Self.applyHaptics(profile)
         self.services.descriptionSettings.profile = profile
         self.services.repeatSettings.autoRepeat = profile.autoRepeat

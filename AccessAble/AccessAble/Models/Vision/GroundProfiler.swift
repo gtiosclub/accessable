@@ -36,6 +36,16 @@ struct GroundProfileTuning: Sendable {
 
     static let `default` = GroundProfileTuning()
 
+    /// For stairs (`detectStairFlight`): a flight going up passes 0.30 m by its second riser,
+    /// so the height limit is a storey, and obstacles are not cut out, since the steps
+    /// themselves read as one. The stair detector's own checks (steady, riser-sized steps
+    /// with flat treads) are what keep a wall or a car out.
+    static let stairs: GroundProfileTuning = {
+        var tuning = GroundProfileTuning()
+        tuning.maxGroundHeight = 2.0
+        return tuning
+    }()
+
     init() {}
 }
 

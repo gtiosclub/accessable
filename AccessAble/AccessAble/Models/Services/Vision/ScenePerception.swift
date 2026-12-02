@@ -228,7 +228,11 @@ final class ScenePerception: Sendable {
         // ARKit's smoothed depth, averaged over a few frames, for the ground: kerbs and stairs
         // stand still, and raw depth's speckle is what read as phantom kerbs. Raw depth stays
         // for everything that moves, which smoothing would show late.
-        let groundDepthMap = frame.smoothedSceneDepth.flatMap { DepthMap(depth: $0.depthMap, confidence: $0.confidenceMap) }
+        // Only where it agrees with this frame's raw depth: a pedestrian crossing leaves a
+        // smoothed trail behind them, which would read as a bump in the ground.
+        let groundDepthMap = frame.smoothedSceneDepth
+            .flatMap { DepthMap(depth: $0.depthMap, confidence: $0.confidenceMap) }
+            .map { smoothed in depthMap.map { smoothed.agreeing(with: $0) } ?? smoothed }
         let cameraTransform = frame.camera.transform
 
         var isMovingTooFast = false
@@ -335,16 +339,13 @@ final class ScenePerception: Sendable {
                 guard let position = worldPosition(
                     ofRegion: region, in: depthMap, intrinsics: intrinsics, cameraTransform: camera.transform
                 ) else { return withoutDepth() }
-                // Does the measured distance fit the object's size? A "person" the wrong size
-                // for where it is is a poster or a reflection; one far nearer than its size
-                // says has something in front of it.
+                // A "person" measured far beyond what their box allows is a poster or a
+                // reflection. Nothing else is overruled: a near reading is the one to warn at.
                 let sizeRange = ObjectSizePriors.prior(for: detection.label).flatMap {
                     distanceRange(box: detection.boundingBox, orientation: imageOrientation, prior: $0, intrinsics: cameraIntrinsics)
                 }
-                switch judgeDepth(simd_distance(heading.origin, position), label: detection.label, sizeRange: sizeRange) {
-                case .useDepth: break
-                case .useSizeEstimate: return withoutDepth()
-                case .reject: return nil
+                if judgeDepth(simd_distance(heading.origin, position), label: detection.label, sizeRange: sizeRange) == .reject {
+                    return nil
                 }
                 var located = detection
                 located.distance = Double(heading.distance(to: position))
@@ -406,8 +407,11 @@ final class ScenePerception: Sendable {
                 // app wants to inspect, not evidence that LiDAR should have returned depth.
                 // Until field recordings establish a reliable coverage model, a trailing
                 // depth loss stays unclassified rather than becoming an urgent false drop-off.
-                // A flight of stairs replaces the single risers it is made of.
-                hazards = mergingStairs(detectStairs(samples: profile), into: detectElevationHazards(samples: profile))
+                // A flight of stairs replaces the single risers it is made of. Its own profile
+                // reaches higher, for stairs going up, and keeps the steps that T11 calls
+                // obstacles.
+                let stairProfile = groundProfile(points: groundCloud, floor: floor.plane, corridor: corridor, tuning: .stairs)
+                hazards = mergingStairs(detectStairFlight(samples: stairProfile), into: detectElevationHazards(samples: profile))
             }
         } else {
             // T33 — no depth sensor. ARKit still tracks with true metric scale, so the sparse
@@ -626,6 +630,12 @@ final class ScenePerception: Sendable {
         // Every announcer has had its say; now the one shared limit on how much is spoken.
         // Outside Walk only "Stop" gets through from the obstacle announcers.
         announcements = announcements.filter(mode.admits)
+        // What the engine would refuse (Passive verbosity hears only high and above) is not
+        // passed on either, so the announcer undoes it and the first warning the user can
+        // hear is the one that carries the way round, rather than a buzz after a silence.
+        if let profile = runtimeSettings.guidanceProfile {
+            announcements = announcements.filter(profile.allows)
+        }
         announcements = speechBudget.withLock { $0.admit(announcements, at: frame.timestamp) }
         // A warning the budget held back is undone, so the announcer tries it again next frame:
         // it is said once per obstacle, and a dropped one would otherwise never be heard.

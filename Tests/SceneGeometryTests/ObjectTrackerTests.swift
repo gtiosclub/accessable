@@ -148,7 +148,8 @@ struct ObjectTrackerTests {
         let recovered = try #require(tracker.update([detection("chair", box)], at: 101.0).first)
         #expect(recovered.trackID == original)
 
-        _ = tracker.update([], at: 102.5)
+        // Frames keep coming, with nothing in them.
+        for frame in 1 ... 15 { _ = tracker.update([], at: 101.0 + Double(frame) * 0.1) }
         #expect(!tracker.activeTrackIDs.contains(original))
         #expect(tracker.update([detection("chair", box)], at: 102.6).isEmpty)
     }
@@ -158,7 +159,7 @@ struct ObjectTrackerTests {
         var tracker = ObjectTracker()
         tracker.maximumAge = 0.5
         _ = tracker.update([detection("chair", box)], at: 100)
-        _ = tracker.update([], at: 100.7)
+        for frame in 1 ... 7 { _ = tracker.update([], at: 100 + Double(frame) * 0.1) }
         #expect(tracker.activeTrackIDs.isEmpty)
     }
 }
