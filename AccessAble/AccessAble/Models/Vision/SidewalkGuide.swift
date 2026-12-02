@@ -12,8 +12,8 @@ import Foundation
 // What is said, and only outdoors (sky, trees or buildings in view and no ceiling):
 // - "Road close on your right. Keep left." — the sidewalk is underfoot and road starts within
 //   a metre of the walking line;
-// - "You may be in the road. Sidewalk on your left." — road underfoot, sidewalk to one side;
-// - "Curb ahead, about 2 metres. Road beyond." — the sidewalk ends straight ahead.
+// - "You may be in the road. Move left to the sidewalk." — road underfoot, sidewalk to one side;
+// - "Curb ahead, about 2 metres. Road beyond. Stop at the curb." — the sidewalk ends straight ahead.
 //
 // Each needs two separate segmentations to agree before it is spoken, and repeats are held
 // back, so a shadow or a manhole cover says nothing. "In the road" is not said while crossing at
@@ -212,8 +212,8 @@ struct SidewalkGuide: Sendable {
             repeatInterval = edgeRepeatInterval
         case let .inRoad(sidewalkSide):
             guard !isCrossing else { return [] }
-            text = sidewalkSide.map { "You may be in the road. Sidewalk on your \($0.rawValue)." }
-                ?? "You may be in the road."
+            text = sidewalkSide.map { "You may be in the road. Move \($0.rawValue) to the sidewalk." }
+                ?? "You may be in the road. Stop and find the curb."
             haptic = switch sidewalkSide {
             case .left: .turnLeft
             case .right: .turnRight
@@ -222,7 +222,7 @@ struct SidewalkGuide: Sendable {
             priority = .high
             repeatInterval = inRoadRepeatInterval
         case let .curbAhead(distance):
-            text = "Curb ahead, \(SpokenPhrasing.distance(Double(distance))). Road beyond."
+            text = "Curb ahead, \(SpokenPhrasing.distance(Double(distance))). Road beyond. Stop at the curb."
             haptic = .attention
             priority = .high
             repeatInterval = curbRepeatInterval

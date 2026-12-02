@@ -57,10 +57,10 @@ enum SurfaceKind: String, Sendable {
     /// Spoken when it fills the ground ahead; nil for surfaces not worth a word.
     var warning: String? {
         switch self {
-        case .road: "Road ahead."
-        case .stairs: "Stairs ahead."
-        case .water: "Water ahead."
-        case .rail: "Railway track ahead."
+        case .road: "Road ahead. Stop at the curb."
+        case .stairs: "Stairs ahead. Slow down and find the handrail."
+        case .water: "Water ahead. Stop and go round it."
+        case .rail: "Railway track ahead. Stop and listen before crossing."
         default: nil
         }
     }
@@ -120,19 +120,26 @@ struct SurfaceMap: Sendable {
     }
 }
 
-/// Drops a step down or drop-off when segmentation sees the same flat floor or pavement just
+/// Drops a small step down when segmentation sees the same flat floor or pavement just
 /// before and just after it, and no stairs at it: a hole in depth on a dark rug or a glossy
 /// floor, not an edge. Pavement before road (a kerb) or stairs keep it.
+///
+/// Segmentation is the weaker signal, so it may only overrule depth where depth is weak too.
+/// A fall measured at `trustedFall` or more is kept whatever the ground looks like: a loading
+/// dock, a raised plaza or a platform edge is concrete on both sides. Stairs are never
+/// dismissed.
 ///
 /// `surface(d)` gives the kind of the ground `d` metres ahead along the walking direction, nil
 /// when that point is out of view.
 func checkingSurface(
     _ hazards: [ElevationHazard],
     margin: Float = 0.3,
+    trustedFall: Float = 0.15,
     surface: (Float) -> SurfaceKind?
 ) -> [ElevationHazard] {
     hazards.map { hazard in
         guard hazard.type == .stepDown || hazard.type == .dropOff,
+              abs(hazard.heightChange) < trustedFall,
               let before = surface(hazard.distance - margin),
               let after = surface(hazard.distance + margin),
               before.isFlatGround, before == after,
@@ -143,7 +150,7 @@ func checkingSurface(
 }
 
 /// Speaks the surface ahead once it has filled the ground ahead in two separate segmentations:
-/// "Road ahead.", "Stairs ahead." Not again for `repeatInterval` unless it changes.
+/// "Road ahead. Stop at the curb.", "Stairs ahead. …" Not again for `repeatInterval` unless it changes.
 struct SurfaceAnnouncer: Sendable {
     /// Share of the ground ahead a surface must cover.
     var minimumShare: Float = 0.5

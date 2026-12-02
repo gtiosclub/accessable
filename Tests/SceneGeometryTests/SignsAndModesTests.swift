@@ -187,7 +187,7 @@ struct WalkingSurfaceTests {
         }
         var outdoors = SurfaceAnnouncer()
         _ = outdoors.announcements(for: map(top: .outdoors, bottom: .road, generation: 1), at: 0)
-        #expect(outdoors.announcements(for: map(top: .outdoors, bottom: .road, generation: 2), at: 0.5).first?.text == "Road ahead.")
+        #expect(outdoors.announcements(for: map(top: .outdoors, bottom: .road, generation: 2), at: 0.5).first?.text == "Road ahead. Stop at the curb.")
     }
 
     @Test("stairs ahead are announced after two separate reads, not twice from one")
@@ -196,6 +196,6 @@ struct WalkingSurfaceTests {
         let first = map(top: .floor, bottom: .stairs, generation: 1)
         #expect(announcer.announcements(for: first, at: 0).isEmpty)
         #expect(announcer.announcements(for: first, at: 0.1).isEmpty)
-        #expect(announcer.announcements(for: map(top: .floor, bottom: .stairs, generation: 2), at: 0.5).first?.text == "Stairs ahead.")
+        #expect(announcer.announcements(for: map(top: .floor, bottom: .stairs, generation: 2), at: 0.5).first?.text == "Stairs ahead. Slow down and find the handrail.")
     }
 }

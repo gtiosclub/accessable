@@ -54,7 +54,7 @@ struct ObstacleAnnouncerTests {
         // Already confirmed at 2.5 m, so "Stop" comes on the first frame inside 1.2 m.
         #expect(events.map(\.count) == [0, 0, 0, 1, 1, 0])
         #expect(events[3].first?.priority == .high)
-        #expect(events[3].first?.text == "Chair ahead. Keep right.")
+        #expect(events[3].first?.text == "Obstacle ahead. Keep right.")
         #expect(events[4].first?.priority == .critical)
         #expect(events[4].first?.text == "Stop. Keep right.")
         #expect(events[4].first?.haptic == .stop)
@@ -75,10 +75,10 @@ struct ObstacleAnnouncerTests {
         #expect(events.map(\.count) == [0, 0, 0, 1, 0, 0, 1, 0, 1, 0])
         #expect(events[3].first?.priority == .normal)
         #expect(events[3].first?.haptic == .obstacleNear)
-        #expect(events[3].first?.text == "Chair ahead, 3 metres. Keep right.")
+        #expect(events[3].first?.text == "Obstacle ahead, 3 metres. Keep right.")
         #expect(events[6].first?.priority == .high)
         #expect(events[6].first?.haptic == .obstacleNearer)
-        #expect(events[6].first?.text == "Chair ahead. Keep right.")
+        #expect(events[6].first?.text == "Obstacle ahead. Keep right.")
         #expect(events[8].first?.priority == .critical)
         #expect(events[8].first?.text == "Stop. Keep right.")
     }
@@ -148,7 +148,7 @@ struct ObstacleAnnouncerTests {
         let blocked = BlockedAhead(distance: 1.0)
         _ = announcer.announcements(for: [], hazards: [], blockedAhead: blocked, at: 0)
         let event = announcer.announcements(for: [], hazards: [], blockedAhead: blocked, at: 0.1).first
-        #expect(event?.text == "Stop. Obstacle ahead.")
+        #expect(event?.text == "Stop. Obstacle ahead. Turn slowly to find a clear way.")
         #expect(event?.priority == .critical)
     }
 
@@ -222,7 +222,7 @@ struct ObstacleAnnouncerTests {
 
     // MARK: One warning per obstacle
 
-    @Test("the warning says the way round once; a new direction isn't said on its own")
+    @Test("the way round is said once; the other side, once it holds, is said too")
     func advice() {
         var announcer = ObstacleAnnouncer()
         let left = PathAssessment(clearDirection: .left, sidestep: -0.7)
@@ -233,9 +233,10 @@ struct ObstacleAnnouncerTests {
             step: 1,
             announcer: &announcer
         )
-        #expect(events.map(\.count) == [0, 1, 0, 0, 0, 0, 0, 0, 0, 0])
-        #expect(events[1].first?.text == "Chair ahead. One step left.")
-        // …the screen follows the new direction meanwhile.
+        // Right holds for a second (the debounce) before it replaces left, and is said once.
+        #expect(events.map(\.count) == [0, 1, 0, 1, 0, 0, 0, 0, 0, 0])
+        #expect(events[1].first?.text == "Obstacle ahead. One step left.")
+        #expect(events[3].first?.text == "Obstacle ahead. One step right.")
         #expect(announcer.currentWarning?.side == .right)
     }
 
@@ -250,7 +251,9 @@ struct ObstacleAnnouncerTests {
             step: 1,
             announcer: &announcer
         )
-        #expect(events.map(\.count) == [0, 1, 0, 0, 1, 0])
+        // The change of side is said when it holds, then "Stop" as the user walks on.
+        #expect(events.map(\.count) == [0, 1, 0, 1, 1, 0])
+        #expect(events[3].first?.text == "Obstacle ahead. One step right.")
         #expect(events[4].first?.text == "Stop. One step right.")
     }
 
@@ -266,7 +269,7 @@ struct ObstacleAnnouncerTests {
         )
         // (a new direction has to hold for a second before it counts)
         #expect(events.map(\.count) == [0, 1, 0, 0, 1])
-        #expect(events[4].first?.text == "Chair ahead. One step right.")
+        #expect(events[4].first?.text == "Obstacle ahead. One step right.")
     }
 
     @Test("with a far band, coming a band nearer is a buzz, not a second sentence")
@@ -309,7 +312,7 @@ struct ObstacleAnnouncerTests {
         var announcer = three()
         let left = PathAssessment(clearDirection: .left, sidestep: -0.7)
         let events = run([chair(at: 2.9), chair(at: 2.9)], path: [left, left], announcer: &announcer)
-        #expect(events[1].first?.text == "Chair ahead, 3 metres. One step left.")
+        #expect(events[1].first?.text == "Obstacle ahead, 3 metres. One step left.")
     }
 
     @Test("a blocked path up close says so")
@@ -335,7 +338,7 @@ struct ObstacleAnnouncerTests {
         var announcer = ObstacleAnnouncer()
         let chair = object("chair", at: 1.8, bearing: RelativeBearing(degrees: 20))
         let events = run([chair, chair], path: [.clear, .clear], announcer: &announcer)
-        #expect(events[1].first?.text == "Chair ahead on your right. Keep left.")
+        #expect(events[1].first?.text == "Obstacle ahead on your right. Keep left.")
     }
 
     // No LiDAR, or no plan yet: the object's own side still says which way is freer.
@@ -344,7 +347,7 @@ struct ObstacleAnnouncerTests {
         var announcer = ObstacleAnnouncer()
         let bench = object("bench", at: 1.8, bearing: RelativeBearing(degrees: 20))
         let events = run([bench, bench], announcer: &announcer)
-        #expect(events[1].first?.text == "Bench ahead on your right. Keep left.")
+        #expect(events[1].first?.text == "Obstacle ahead on your right. Keep left.")
 
         var ahead = ObstacleAnnouncer()
         let wall = object("wall", at: 1.8)
@@ -393,9 +396,9 @@ struct ObstacleAnnouncerTests {
     @Test("something to one side is passed on the other, whatever the route")
     func sideOfTheObjectWins() {
         let bench = object("bench", at: 1.8, bearing: RelativeBearing(degrees: 20))
-        #expect(said([bench], routeSide: .right) == "Bench ahead on your right. Keep left.")
+        #expect(said([bench], routeSide: .right) == "Obstacle ahead on your right. Keep left.")
         // …and not towards something coming from the left: no advice beats a wrong one.
-        #expect(said([bench], avoiding: [.left]) == "Bench ahead on your right.")
+        #expect(said([bench], avoiding: [.left]) == "Obstacle ahead on your right. Slow down and step round it.")
     }
 
     @Test("a plan's sidestep is still what is said when the map has one")
@@ -525,7 +528,7 @@ struct ObstacleAnnouncerTests {
         #expect(frames.map(\.count) == [0, 0, 1, 0])
         let event = try #require(frames[2].first)
         #expect(event.priority == .high)
-        #expect(event.text == "Drop-off ahead, 2.5 metres.")
+        #expect(event.text == "Drop-off ahead, 2.5 metres. Slow down and keep back from the edge.")
         #expect(event.dedupKey == "surface-dropOff-0")
     }
 
@@ -537,7 +540,7 @@ struct ObstacleAnnouncerTests {
         _ = announcer.announcements(for: [], hazards: drop, at: 0.1)
         let dropEvent = announcer.announcements(for: [], hazards: drop, at: 0.2).first
         #expect(dropEvent?.priority == .critical)
-        #expect(dropEvent?.text == "Stop. Drop-off ahead.")
+        #expect(dropEvent?.text == "Stop. Drop-off ahead. Step back and go round it.")
 
         var other = ObstacleAnnouncer()
         let step = [ElevationHazard(type: .stepDown, distance: 0.9, heightChange: -0.12)]
@@ -547,7 +550,7 @@ struct ObstacleAnnouncerTests {
         #expect(stepEvent?.priority == .high)
         // Obstruction Ahead → Warning, the haptics spec's one warning for any obstacle
         #expect(stepEvent?.haptic == .obstacleNearer)
-        #expect(stepEvent?.text == "Step down ahead, 1 metre.")
+        #expect(stepEvent?.text == "Step down ahead, 1 metre. Slow down and find the edge.")
     }
 
     @Test("a drop-off preempts an ordinary step when both confirm in one announcement cycle")
@@ -564,7 +567,7 @@ struct ObstacleAnnouncerTests {
         let events = announcer.announcements(for: [], hazards: hazards, at: 0.2)
 
         #expect(events.map(\.priority) == [.critical, .high])
-        #expect(events.first?.text == "Stop. Drop-off ahead.")
+        #expect(events.first?.text == "Stop. Drop-off ahead. Step back and go round it.")
     }
 
     @Test("a kerb that flickers is not announced again for the hazard repeat interval")
@@ -606,16 +609,26 @@ struct ObstacleAnnouncerTests {
         #expect(counts == [0, 0, 0, 0])
     }
 
-    // MARK: The global gate
+    // MARK: Spacing, now the shared speech budget's alone
 
-    @Test("two things at once are spaced out, one per minimum interval")
+    @Test("two things at once are spaced out by the speech budget, one per gap")
     func minimumInterval() {
         var announcer = ObstacleAnnouncer()
+        var budget = SpeechBudget()
         let kerb = [ElevationHazard(type: .stepUp, distance: 2.4, heightChange: 0.12)]
-        let counts = (0 ..< 7).map { index in
-            announcer.announcements(for: [chair(at: 2.4)], hazards: kerb, at: Double(index) * 0.5).count
+        var said: [Int] = []
+        for index in 0 ..< 9 {
+            let time = Double(index) * 0.5
+            let events = announcer.announcements(for: [chair(at: 2.4)], hazards: kerb, at: time)
+            let admitted = budget.admit(events, at: time)
+            announcer.delivered(admitted)
+            said.append(admitted.count)
         }
-        #expect(counts == [0, 1, 0, 0, 0, 0, 1])
+        // Both are due at 0.5 s; the second waits for the 3 s gap.
+        #expect(said.reduce(0, +) == 2)
+        #expect(said[1] == 1)
+        #expect(said.firstIndex(where: { $0 > 0 }) == 1)
+        #expect(said.lastIndex(where: { $0 > 0 })! >= 7)
     }
 
     @Test("an escalation is not held back by the minimum interval, nor by confirmation")

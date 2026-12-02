@@ -188,13 +188,28 @@ struct StreetSignalAnnouncer: Sendable {
         return events
     }
 
-    /// "Stop sign on your right, 4 metres." Without depth there's no bearing, so the side
-    /// comes from where the box is in the frame.
+    /// "Stop sign on your right, 4 metres. Stop at the curb and listen for traffic before
+    /// crossing." Without depth there's no bearing, so the side comes from where the box is in
+    /// the frame. Each ends with what to do; none ever says it is safe to cross.
     static func phrase(for detection: Detection, usesMetricUnits: Bool = true) -> String {
+        "\(sighting(of: detection, usesMetricUnits: usesMetricUnits)) \(action(for: detection.label))"
+    }
+
+    private static func sighting(of detection: Detection, usesMetricUnits: Bool) -> String {
         if detection.bearing != nil { return SpokenPhrasing.describe(detection, usesMetricUnits: usesMetricUnits) }
         let name = detection.label.prefix(1).uppercased() + detection.label.dropFirst()
         let x = detection.boundingBox.midX
         let side = x < 0.33 ? "on your left" : x < 0.66 ? "ahead" : "on your right"
         return "\(name) \(side)."
+    }
+
+    /// What to do at a crossing. Listening is the instruction because the camera can't tell
+    /// whether the way is clear: a light's colour or a stopped car is not a guarantee.
+    static func action(for label: String) -> String {
+        switch label {
+        case "traffic light": "Stop at the curb and listen for the walk signal."
+        case "crosswalk": "Line up with it and listen for traffic before crossing."
+        default: "Stop at the curb and listen for traffic before crossing."
+        }
     }
 }

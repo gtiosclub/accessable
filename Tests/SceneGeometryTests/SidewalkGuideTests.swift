@@ -73,7 +73,7 @@ struct SidewalkGuideTests {
         let road = layout(generation: 2) { _, lateral in lateral < -0.75 ? .pavement : .road }
         #expect(guide.announcements(for: road, at: 0.4).isEmpty)
         let road2 = layout(generation: 3) { _, lateral in lateral < -0.75 ? .pavement : .road }
-        #expect(guide.announcements(for: road2, at: 0.8).map(\.text) == ["You may be in the road. Sidewalk on your left."])
+        #expect(guide.announcements(for: road2, at: 0.8).map(\.text) == ["You may be in the road. Move left to the sidewalk."])
     }
 
     @Test("crossing at a crosswalk, being in the road is not news")

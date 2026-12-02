@@ -15,16 +15,28 @@ struct DetectionDistanceEstimatorTests {
         }
     }
 
-    @Test("reports the median depth and sample count inside the box")
-    func medianDistance() throws {
+    @Test("reports the object's depth and sample count inside the box")
+    func nearQuantileDistance() throws {
         let depth = depthMap(width: 10, height: 8, background: 4, patch: 1.84, columns: 2 ..< 6, rows: 2 ..< 6)
 
         let estimate = try #require(estimateDistance(region: CGRect(x: 0.2, y: 0.25, width: 0.4, height: 0.5), in: depth))
 
         #expect(abs(estimate.meters - 1.84) < 1e-6)
-        // The 2x2 centre has too few readings, so the whole 4x4 box is used.
-        #expect(estimate.validSampleCount == 16)
+        // The centre has too few readings, so the whole box is used: the 4x4 object and the
+        // row of wall the box's rounding takes in, less the nearest reading trimmed off.
+        #expect(estimate.validSampleCount == 19)
         #expect(estimate.spread == 0)
+    }
+
+    @Test("a chair whose box centre is mostly the wall behind still reads as the chair")
+    func objectInFrontOfMostlyBackground() throws {
+        // A chair's back and legs fill two-fifths of the box centre; the rest is wall 4 m
+        // away. The median of that centre would be the wall.
+        let depth = DepthMap(width: 20, height: 20) { column, _ in (5 ..< 15).contains(column) && column % 5 < 2 ? 1.5 : 4 }
+
+        let estimate = try #require(estimateDistance(region: CGRect(x: 0, y: 0, width: 1, height: 1), in: depth))
+
+        #expect(abs(estimate.meters - 1.5) < 0.05)
     }
 
     @Test("prefers the centre of the box over background filling most of it")
@@ -52,7 +64,8 @@ struct DetectionDistanceEstimatorTests {
         let estimate = try #require(estimateDistance(region: CGRect(x: 0, y: 0, width: 1, height: 1), in: depth, tuning: tuning))
 
         #expect(abs(estimate.meters - 1.8) < 1e-6)
-        #expect(estimate.validSampleCount == 62)
+        // The nearest 5% (3 of 64) are trimmed, the 0.25 m flyer among them.
+        #expect(estimate.validSampleCount == 61)
         #expect(estimate.spread == 0)
     }
 
@@ -90,7 +103,7 @@ struct DetectionDistanceEstimatorTests {
         #expect(estimate.meters == 1.2)
     }
 
-    @Test("reports interquartile spread after outlier removal")
+    @Test("reports the near quantile and the interquartile spread")
     func reportsSpread() throws {
         var tuning = DistanceEstimationTuning.default
         tuning.coreFraction = 1
@@ -99,7 +112,8 @@ struct DetectionDistanceEstimatorTests {
 
         let estimate = try #require(estimateDistance(region: CGRect(x: 0, y: 0, width: 1, height: 1), in: depth, tuning: tuning))
 
-        #expect(abs(estimate.meters - 1.75) < 1e-6)
+        // 25th percentile of four columns at 1.6–1.9 m.
+        #expect(abs(estimate.meters - 1.675) < 1e-6)
         #expect(abs(estimate.spread - 0.15) < 1e-6)
     }
 }

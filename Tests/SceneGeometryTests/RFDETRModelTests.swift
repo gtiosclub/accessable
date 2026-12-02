@@ -40,8 +40,6 @@ struct RFDETRModelTests {
         #expect(stop.boundingBox.midY > 0.2 && stop.boundingBox.midY < 0.55)
         #expect(stop.confidence > 0.7)
         #expect(detections.contains { $0.label == "car" })
-        // People are left to the dedicated person detector (T14).
-        #expect(!detections.contains { $0.label == "person" })
     }
 
     @Test("prefers RF-DETR over D-FINE when both are bundled")

@@ -411,14 +411,14 @@ struct ApproachAnnouncerTests {
             trackID: UUID(), label: "car", timeToApproach: 2, missDistance: 0.2,
             distance: 8, bearing: RelativeBearing(degrees: 60), speed: 6
         )
-        #expect(SpokenPhrasing.guidance(for: right, priority: .high) == "Car approaching from your right.")
-        #expect(SpokenPhrasing.guidance(for: right, priority: .critical) == "Stop. Car from your right.")
+        #expect(SpokenPhrasing.guidance(for: right, priority: .high) == "Car approaching from your right. Wait for it to pass.")
+        #expect(SpokenPhrasing.guidance(for: right, priority: .critical) == "Stop. Car from your right. Stay still until it passes.")
 
         let behind = ApproachThreat(
             trackID: UUID(), label: "bicycle", timeToApproach: 2, missDistance: 0.2,
             distance: 8, bearing: RelativeBearing(degrees: 175), speed: 5
         )
-        #expect(SpokenPhrasing.guidance(for: behind, priority: .high) == "Bicycle approaching from behind.")
+        #expect(SpokenPhrasing.guidance(for: behind, priority: .high) == "Bicycle approaching from behind. Wait for it to pass.")
     }
 }
 

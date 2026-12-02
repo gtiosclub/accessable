@@ -72,7 +72,7 @@ struct StreetCrossingTests {
         var announcer = StreetSignalAnnouncer()
         #expect(announcer.announcements(for: [sign("stop sign")], at: 0).isEmpty)
         let events = announcer.announcements(for: [sign("stop sign")], at: 0.1)
-        #expect(events.map(\.text) == ["Stop sign ahead."])
+        #expect(events.map(\.text) == ["Stop sign ahead. Stop at the curb and listen for traffic before crossing."])
         #expect(events.first?.category == .landmark)
         #expect(announcer.announcements(for: [sign("stop sign")], at: 5).isEmpty)
         #expect(announcer.announcements(for: [sign("stop sign")], at: 21).count == 1)
@@ -84,7 +84,7 @@ struct StreetCrossingTests {
         let frame = [sign("traffic light", x: 0.8), sign("chair")]
         _ = announcer.announcements(for: frame, at: 0)
         let events = announcer.announcements(for: frame, at: 0.1)
-        #expect(events.map(\.text) == ["Traffic light on your right."])
+        #expect(events.map(\.text) == ["Traffic light on your right. Stop at the curb and listen for the walk signal."])
     }
 
     @Test("never calls a crossing safe")

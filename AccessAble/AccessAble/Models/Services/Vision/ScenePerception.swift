@@ -9,7 +9,7 @@ import simd
 /// Owner: Computer Vision (1.1, 1.4). Turns one `ARFrame` into a `SceneObservation` and
 /// the obstacle announcements it calls for.
 ///
-/// `capturedImage` goes to Vision for people (T14) and objects (T13). `sceneDepth` becomes
+/// `capturedImage` goes to the object model for people and objects (T13, T14). `sceneDepth` becomes
 /// one filtered `DepthMap` (T6) that places those detections in the world (T5, T7) and is
 /// unprojected into a point cloud for the floor fit (T10), geometric obstacles (T11) and
 /// the ground profile behind kerb detection (T12). The floor is remembered between frames
@@ -78,7 +78,6 @@ final class ScenePerception: Sendable {
         var sidewalk: SidewalkSituation = .unknown
     }
 
-    private let peopleDetector: PeopleDetector
     private let objectDetector: (any ObjectDetecting)?
     private let textReader: TextReader
     /// Ground segmentation; nil when the model isn't bundled.
@@ -141,7 +140,6 @@ final class ScenePerception: Sendable {
     private let readsLandmarkText = Mutex(false)
 
     init(
-        peopleDetector: PeopleDetector = PeopleDetector(),
         objectDetector: (any ObjectDetecting)? = DETRObjectDetector.bundled(),
         textReader: TextReader = TextReader(),
         surfaceReader: SurfaceReader? = SurfaceReader(),
@@ -152,8 +150,8 @@ final class ScenePerception: Sendable {
     ) {
         self.alertSettings = alertSettings
         self.runtimeSettings = runtimeSettings
-        self.peopleDetector = peopleDetector
         self.objectDetector = objectDetector
+        Self.warnIfModelMissing(objectDetector)
         self.textReader = textReader
         self.surfaceReader = surfaceReader
         self.corridorWidth = corridorWidth
@@ -227,6 +225,10 @@ final class ScenePerception: Sendable {
         var diagnostics = Diagnostics(uprightAspectRatio: Float(upright.width / upright.height))
 
         let depthMap = frame.sceneDepth.flatMap { DepthMap(depth: $0.depthMap, confidence: $0.confidenceMap) }
+        // ARKit's smoothed depth, averaged over a few frames, for the ground: kerbs and stairs
+        // stand still, and raw depth's speckle is what read as phantom kerbs. Raw depth stays
+        // for everything that moves, which smoothing would show late.
+        let groundDepthMap = frame.smoothedSceneDepth.flatMap { DepthMap(depth: $0.depthMap, confidence: $0.confidenceMap) }
         let cameraTransform = frame.camera.transform
 
         var isMovingTooFast = false
@@ -320,17 +322,29 @@ final class ScenePerception: Sendable {
             // that. Those fall back to the camera-only estimate (T33: floor contact and known
             // size), so approach warnings (T34) can follow vehicles from 25 m rather than 5.
             let cameraIntrinsics = capturedIntrinsics(for: camera)
-            recognized = recognized.map { detection in
+            recognized = recognized.compactMap { detection in
                 let region = imageOrientation.sensorRect(fromUpright: detection.boundingBox)
-                guard let position = worldPosition(
-                    ofRegion: region, in: depthMap, intrinsics: intrinsics, cameraTransform: camera.transform
-                ) else {
-                    let (located, isInPath) = locatedWithoutDepth(
+                let withoutDepth = { () -> Detection in
+                    let (located, isInPath) = self.locatedWithoutDepth(
                         detection, floor: floor, heading: heading, orientation: imageOrientation,
                         intrinsics: cameraIntrinsics, cameraTransform: camera.transform
                     )
                     if isInPath { inPath.insert(detection.id) }
                     return located
+                }
+                guard let position = worldPosition(
+                    ofRegion: region, in: depthMap, intrinsics: intrinsics, cameraTransform: camera.transform
+                ) else { return withoutDepth() }
+                // Does the measured distance fit the object's size? A "person" the wrong size
+                // for where it is is a poster or a reflection; one far nearer than its size
+                // says has something in front of it.
+                let sizeRange = ObjectSizePriors.prior(for: detection.label).flatMap {
+                    distanceRange(box: detection.boundingBox, orientation: imageOrientation, prior: $0, intrinsics: cameraIntrinsics)
+                }
+                switch judgeDepth(simd_distance(heading.origin, position), label: detection.label, sizeRange: sizeRange) {
+                case .useDepth: break
+                case .useSizeEstimate: return withoutDepth()
+                case .reject: return nil
                 }
                 var located = detection
                 located.distance = Double(heading.distance(to: position))
@@ -384,12 +398,16 @@ final class ScenePerception: Sendable {
             // to this frame: a few centimetres of error in a remembered floor is a kerb.
             // Obstacles are cut out of the profile so a chair leg is not a step.
             if floor.isMeasured {
-                let profile = groundProfile(points: cloud, floor: floor.plane, corridor: corridor, excluding: found)
+                let groundCloud = groundDepthMap.map {
+                    unprojectDepthMap($0, intrinsics: depthIntrinsics(for: camera, depth: $0), cameraTransform: camera.transform)
+                } ?? cloud
+                let profile = groundProfile(points: groundCloud, floor: floor.plane, corridor: corridor, excluding: found)
                 // Do not use `corridor.maxDistance` as `expectedMaxDistance`: it is where the
                 // app wants to inspect, not evidence that LiDAR should have returned depth.
                 // Until field recordings establish a reliable coverage model, a trailing
                 // depth loss stays unclassified rather than becoming an urgent false drop-off.
-                hazards = detectElevationHazards(samples: profile)
+                // A flight of stairs replaces the single risers it is made of.
+                hazards = mergingStairs(detectStairs(samples: profile), into: detectElevationHazards(samples: profile))
             }
         } else {
             // T33 — no depth sensor. ARKit still tracks with true metric scale, so the sparse
@@ -503,12 +521,6 @@ final class ScenePerception: Sendable {
                 routeSide: runtimeSettings.routeSide,
                 avoiding: approaching
             )
-            diagnostics.warning = $0.currentWarning
-            // Not while reading or describing: the user isn't walking a route, and Describe
-            // listens through the microphone.
-            if alertSettings.soundCues, mode == .walk || mode == .find {
-                diagnostics.steering = SteeringCue(warning: $0.currentWarning, warningDistance: filter.maximumDistance)
-            }
             return events
         }
         diagnostics.approaching = threats
@@ -611,15 +623,25 @@ final class ScenePerception: Sendable {
             timer.record(start: start, end: end)
             return timer.metrics
         }
-        diagnosticsState.withLock { $0 = diagnostics }
         // Every announcer has had its say; now the one shared limit on how much is spoken.
         // Outside Walk only "Stop" gets through from the obstacle announcers.
         announcements = announcements.filter(mode.admits)
         announcements = speechBudget.withLock { $0.admit(announcements, at: frame.timestamp) }
         // A warning the budget held back is undone, so the announcer tries it again next frame:
         // it is said once per obstacle, and a dropped one would otherwise never be heard.
-        announcer.withLock { $0.delivered(announcements) }
+        // The screen and the steering beep follow only what was passed on to be said.
+        let warning = announcer.withLock { announcer -> PathWarning? in
+            announcer.delivered(announcements)
+            return announcer.currentWarning
+        }
+        diagnostics.warning = warning
+        // Not while reading or describing: the user isn't walking a route, and Describe
+        // listens through the microphone.
+        if alertSettings.soundCues, mode == .walk || mode == .find {
+            diagnostics.steering = SteeringCue(warning: warning, warningDistance: filter.maximumDistance)
+        }
         approach.withLock { $0.delivered(announcements) }
+        diagnosticsState.withLock { $0 = diagnostics }
 
         let observation = SceneObservation(
             timestamp: .now,
@@ -643,20 +665,30 @@ final class ScenePerception: Sendable {
 
 private extension ScenePerception {
     /// People (T14) and everything else the object model knows (T13), in upright coordinates.
+    /// One model for both: Vision's human-rectangle detector, which people used to come from,
+    /// is weaker than the object model's own person class and cost a second pass per frame.
     func recognizeObjects(in image: CVPixelBuffer, orientation: CGImagePropertyOrientation) -> [Detection] {
-        var detections: [Detection] = []
+        guard let objectDetector else { return [] }
         do {
-            detections += try peopleDetector.detect(pixelBuffer: image, orientation: orientation)
-        } catch {
-            log.error("people detection failed: \(error.localizedDescription, privacy: .public)")
-        }
-        guard let objectDetector else { return detections }
-        do {
-            detections += try objectDetector.detect(pixelBuffer: image, orientation: orientation)
+            return try objectDetector.detect(pixelBuffer: image, orientation: orientation)
         } catch {
             log.error("object detection failed: \(error.localizedDescription, privacy: .public)")
+            return []
         }
-        return detections
+    }
+
+    /// The RF-DETR models are not in git (`sh Scripts/download-models.sh --rfdetr`). Without
+    /// them the app quietly falls back to D-FINE nano, which finds about a fifth fewer of the
+    /// things it warns about, so say so where a developer will see it.
+    static func warnIfModelMissing(_ detector: (any ObjectDetecting)?) {
+        let log = Logger(subsystem: "AccessAble", category: "ScenePerception")
+        guard let detector = detector as? DETRObjectDetector else {
+            log.fault("No object detection model is bundled: nothing will be recognized. Run sh Scripts/download-models.sh --rfdetr")
+            return
+        }
+        if !detector.modelName.hasPrefix("rfdetr") {
+            log.fault("Running \(detector.modelName, privacy: .public), not RF-DETR: detection is weaker. Run sh Scripts/download-models.sh --rfdetr and rebuild.")
+        }
     }
 
     /// T33 — places a recognized object without depth: where its box meets the floor, cross-
@@ -851,6 +883,7 @@ private extension ScenePerception {
 
     func groundSurface(for hazards: [ElevationHazard]) -> GroundSurface {
         if hazards.contains(where: { $0.type == .dropOff }) { return .dropOff }
+        if hazards.contains(where: { $0.type == .stairsUp || $0.type == .stairsDown }) { return .stairs }
         if hazards.count(where: { $0.type == .stepUp || $0.type == .stepDown }) >= 3 { return .stairs }
         return .unknown
     }

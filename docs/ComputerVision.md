@@ -43,7 +43,7 @@ ARSceneAnalyzer                     Services/Vision — services.scene, services
         │
         ▼
 ScenePerception.analyze             Services/Vision — one frame in, observation + events out
-  ├─ Recognition: PeopleDetector (T14) + ObjectDetector (T13), upright boxes via T4
+  ├─ Recognition: the object model (T13), people included (T14), upright boxes via T4
   ├─ Depth (LiDAR only): DepthMap (T6) built once per frame
   │    ├─ each recognized box → depth region (T5) → distance (T7) → world position,
   │    │  bearing, in-path test (T9)
@@ -113,7 +113,7 @@ Both were approved by the tech lead and kept to the minimum. Nothing outside CV 
 |---|---|---|
 | `Detection.trackID` | `Int?` → `UUID?` | Tracking (T15) and announcement state (T16) key objects by UUID; this is now how track identity reaches everyone. |
 | `SceneObservation.elevationHazards` | New `[ElevationHazard]`, nearest first. `ElevationHazard` moved from `Models/Vision` to `Models/Core` with it. | The UI was reading hazards from the analyzer outside the contract. |
-| `AnnouncementEvent.hapticOnly` | New `Bool`, default `false`. The engine plays the haptic and skips speech, unless the user has haptics off or the event has no haptic. | A second warning about the same kind of thing within 8 s, with no way round to give, is a buzz, not another sentence. |
+| `AnnouncementEvent.hapticOnly` | New `Bool`, default `false`. The engine plays the haptic and skips speech, unless the user has haptics off or the event has no haptic. | A nearer band with nothing new to say is a buzz; every new obstacle is said with what to do. |
 | `GuidanceProfile.alertFilter` | New `AlertFilter` (danger bar and warning distance), default medium-and-above within 2.5 m. Older saved profiles load with the default. | The user's alert settings from the Live screen apply on trips too. |
 
 ### Contracts CV produces and consumes
@@ -157,7 +157,7 @@ protocol AnnouncementSink { func submit(_ event: AnnouncementEvent) async }
 |---|---|
 | `DepthMap` | One frame of LiDAR depth, copied out of ARKit once and filtered (range 0.2–6 m, confidence ≥ medium). Unreliable pixels are NaN. Replaces the planned `DepthFrame`. |
 | `DepthFilter` | The range and confidence rules for `DepthMap`. |
-| `DistanceEstimate` | `meters` (median), `validSampleCount`, `spread` (IQR). |
+| `DistanceEstimate` | `meters` (25th percentile, nearest 5% trimmed), `validSampleCount`, `spread` (IQR). |
 | `CameraIntrinsics` | Pinhole intrinsics, rescaled from the captured image to the depth map. |
 | `Plane3D`, `FloorPlaneFit` | The fitted floor and how well it is supported. |
 | `WalkingCorridor` | Origin, forward, right, width (0.9 m), max distance (4 m); `contains`, `distance(to:)`, `bearing(to:)`, `flattened(ontoFloorNormal:)`. |
@@ -185,8 +185,10 @@ protocol AnnouncementSink { func submit(_ event: AnnouncementEvent) async }
    subscribes to it and the Live screen previews it. Two sessions would fight over the camera.
 2. **Latest frame only.** Stale frames are dropped, never queued. `PerformanceMode` thins the
    input further (every 2nd ARKit frame normally, every 3rd in battery mode).
-3. **`sceneDepth`, not `smoothedSceneDepth`.** Smoothed depth averages several frames and lags
-   behind anything moving toward the user. Nothing needs it today.
+3. **Raw depth for what moves, smoothed depth for the ground.** `smoothedSceneDepth` averages
+   several frames and lags behind anything moving toward the user, so objects, people and the
+   occupancy map stay on `sceneDepth`. Kerbs and stairs stand still, and raw depth's speckle is
+   what read as phantom kerbs, so the ground profile uses smoothed depth when the device has it.
 4. **Filter depth once.** `DepthMap` applies range and confidence rules once per frame; the
    point cloud and object distances read the same filtered values.
 5. **Rotate, don't rescale, into the depth map.** Detection boxes are upright; the depth map is
@@ -202,8 +204,10 @@ protocol AnnouncementSink { func submit(_ event: AnnouncementEvent) async }
    once); the engine (3.3) applies the user's profile and decides, and puts a hazard ahead of
    anything else queued at the same priority, such as a turn from Maps.
 9. **OCR is off the safety path.** It runs beside the pipeline at most once a second.
-10. **Swappable object model.** `ObjectDetector` takes the model name; any Core ML detector
-    exported with built-in NMS drops in. `hazardLabels` is the only COCO-specific part.
+10. **Swappable object model.** `ScenePerception` sees only `ObjectDetecting`; the DETR-style
+    models (RF-DETR, D-FINE) sit behind it in `DETRObjectDetector`. `hazardLabels` is the only
+    COCO-specific part. A build without RF-DETR logs a fault at start-up, since D-FINE nano finds
+    about a fifth fewer of the things it warns about.
 11. **One limit on how much the camera says.** Each announcer keeps itself quiet, but none
     knows what the others said. `SpeechBudget` runs after all of them: at most one event per
     frame (the most urgent, a hazard winning a tie), and nothing spoken within 3 s of the last
@@ -214,9 +218,12 @@ protocol AnnouncementSink { func submit(_ event: AnnouncementEvent) async }
     things on a table low). `AlertFilter` drops what is below the user's bar and moves the
     first warning to their distance. Two things are never filtered: anything in the path
     inside the 1.2 m "Stop" band, and drop-offs, which also keep at least 2.5 m.
-13. **Quiet by default.** The 2.5 m warning goes haptic-only for a repeat of the same kind of
-    thing within 8 s, unless it says which way to go; "Stop" is not repeated to someone standing still; advice changes are
-    spoken at most every 8 s; approaching people are announced only when urgent (< 1.5 s).
+13. **Quiet, but never without an instruction.** Every obstacle in the path is said once with
+    what to do, and again when the way round changes side (after it has held 1 s); the same
+    obstacle back in view at the same place, with the same way round, is not said again.
+    "Stop" is not repeated to someone standing still; approaching people are announced only
+    when urgent (< 1.5 s). The screen shows a warning only once it has been passed on to be
+    said, so nothing is ever outlined that the voice hasn't explained.
 14. **The Live screen shows what the voice says.** The status strip and the one outline come
     from the announcer's own confirmed warning (`ObstacleAnnouncer.currentWarning`), not a
     separate per-frame guess, so the screen can't say "Path clear" while the voice says "Stop",
@@ -262,7 +269,9 @@ protocol AnnouncementSink { func submit(_ event: AnnouncementEvent) async }
     sidestep and rises in pitch as the obstacle nears (`SteeringCue`, `SteeringTones`).
 22. **Ground segmentation checks drop-offs.** Apple's Core ML DETR (COCO-panoptic, about 18 ms on the
     Neural Engine) runs beside the pipeline in Walk, every 0.4 s (`SurfaceReader`). A step down or
-    drop-off with the same level ground just before and after it, and no stairs, is dismissed.
+    drop-off of under 15 cm with the same level ground just before and after it, and no stairs,
+    is dismissed; a bigger measured fall is kept whatever the ground looks like (a loading dock
+    is concrete on both sides).
     "Stairs ahead" is spoken from segmentation; "Road / water / railway ahead" only with outdoor
     evidence (sky, trees, buildings, no ceiling), because on field recordings the model called
     grey carpet "road" while the outdoor share was 0% in every indoor frame. The 86 MB model is
@@ -274,6 +283,29 @@ protocol AnnouncementSink { func submit(_ event: AnnouncementEvent) async }
     agreeing reads, a 30 s repeat, clock and distance); T30's Ask AI moved into Describe mode,
     where the answer is now also spoken; its all-boxes overlay, coloured by raw distance, gave
     way to the one outline that follows the spoken warning and the user's alert distance.
+
+24. **Accuracy pass, after comparing with Resonate.**
+    - *One model for people and objects.* Vision's human-rectangle detector was a second pass per
+      frame and weaker than the object model's own person class; the live pipeline now uses the
+      model's (stricter threshold: 0.65 D-FINE, 0.5 RF-DETR). `PeopleDetector` stays for photos.
+    - *A box's distance is its near part.* The 25th percentile of the box's depths, not the
+      median: a chair's legs and back fill a third of its box and the wall behind fills the rest.
+    - *Distance must fit size.* For people and vehicles, LiDAR far nearer than the box's size
+      allows hit something in front (the size estimate is used); far beyond it, the detection is
+      a poster or a reflection and is dropped (`judgeDepth`).
+    - *Tracks are believed, not seen.* `ObjectTracker` passes on a track after 3 sightings in 5
+      frames (4 for people and vehicles), votes its label over that window, and matches by world
+      position when turning the phone moves the box.
+    - *Steps are 10 cm and must hold.* The step threshold rose from 5 to 10 cm, and the ground
+      must be at the old level one bin before and at the new level one bin after.
+    - *Stairs are a flight, not risers.* `detectStairs` (adapted from Resonate's) finds a flight in
+      the ground profile; stairs going down warn from 3 m and Stop at 2 m, like a drop-off.
+    - *Warnings name only what moves.* Anything stationary is "Obstacle"; people and vehicles are
+      named, because what to do differs.
+    - *Every warning says what to do.* No warning is only a detection: "Stop. Obstacle ahead."
+      became "Stop. Obstacle ahead. Turn slowly to find a clear way." Kerbs, stairs, approaches,
+      crowds, road and street signals all end with an instruction (`ActionableWarningTests`).
+    - *One limiter.* The announcer's own minimum interval went; `SpeechBudget` is the only gate.
 
 ## Task status (T1–T20, T31)
 

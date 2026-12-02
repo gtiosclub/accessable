@@ -51,7 +51,13 @@ struct CrowdAnnouncer: Sendable {
         }
         lastSeen = time
 
-        let text = SpokenPhrasing.describe(crowd, usesMetricUnits: usesMetricUnits)
+        // With what to do: slow down for a group ahead, keep to the other side of one beside.
+        let action = switch crowd.bearing.side {
+        case .slightlyLeft, .left: "Keep right."
+        case .slightlyRight, .right: "Keep left."
+        case .ahead, .behind: "Slow down."
+        }
+        let text = SpokenPhrasing.describe(crowd, usesMetricUnits: usesMetricUnits) + " " + action
         let isFirstSighting = spokenText == nil
         let dueAgain = time - lastSpoken >= minimumInterval && text != spokenText
         guard isFirstSighting || dueAgain else { return [] }

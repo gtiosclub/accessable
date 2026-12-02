@@ -10,9 +10,14 @@ import Foundation
 struct ElevationTuning: Sendable {
     /// Width of the distance buckets the raw samples are collapsed into.
     var binWidth: Float = 0.10
-    /// Below this, a height change is depth noise rather than a step. 0.05 m sits above
-    /// LiDAR noise at a few metres while still catching a low kerb.
-    var minStepHeight: Float = 0.05
+    /// Below this, a height change is depth noise rather than a step. 0.10 m still catches
+    /// a kerb (0.10–0.15 m) and a stair riser; 0.05 m, the old value, was inside what a
+    /// single frame of raw LiDAR moves on a dark or glossy floor, and read as phantom kerbs.
+    var minStepHeight: Float = 0.10
+    /// A step must still be there one bin either side of it: the ground stays at its new level
+    /// after it and was at its old level before it. One noisy bin, low or high, fails both
+    /// ways, so its two edges don't become a step down and a step up.
+    var requiresNextBinAgreement = true
     /// A fall of at least this much is a `.dropOff` rather than a `.stepDown`.
     /// Kerbs are 0.10-0.15 m and code-limited stair risers top out near 0.19 m, so
     /// anything past 0.25 m is not a step a person can take — it is a fall risk, and it
@@ -140,8 +145,14 @@ func detectElevationHazards(
 
             // 5. A step needs both enough height AND enough steepness. The height test
             // alone would flag a long gentle ramp; the slope test alone would flag noise.
+            // The bins either side must agree, where this segment has them.
+            let agrees = { (change: Float) in (change >= 0) == (heightChange >= 0) && abs(change) >= tuning.minStepHeight }
+            let holds = !tuning.requiresNextBinAgreement || (
+                (end + 1 >= segment.upperBound || agrees(heights[end + 1] - heights[start]))
+                    && (start == segment.lowerBound || agrees(heights[end] - heights[start - 1]))
+            )
             if abs(heightChange) >= tuning.minStepHeight,
-               abs(heightChange) / run >= tuning.rampMaxSlope {
+               abs(heightChange) / run >= tuning.rampMaxSlope, holds {
                 let type: ElevationHazardType = if heightChange > 0 {
                     .stepUp
                 } else if abs(heightChange) >= tuning.dropOffHeight {

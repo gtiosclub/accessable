@@ -2,77 +2,28 @@ import CoreGraphics
 import Testing
 @testable import SceneGeometry
 
-private struct FakeObservation: RecognizedObjectObservation {
-    var boundingBox = CGRect(x: 0, y: 0, width: 0.1, height: 0.1)
-    var confidence: Float = 0.9
-    var topLabel: String? = "chair"
-}
-
-@Suite("T13 — object detection results")
-struct ObjectDetectionTests {
-    @Test("flips Vision's bottom-left origin to top-left")
-    func flipsYAxis() throws {
-        let observation = FakeObservation(boundingBox: CGRect(x: 0.2, y: 0.1, width: 0.3, height: 0.3))
-        let detection = try #require(objectDetections(from: [observation], minimumConfidence: 0.5).first)
-        // y 0.1...0.4 from the bottom is 0.6...0.9 from the top.
-        #expect(abs(detection.boundingBox.minY - 0.6) < 1e-6)
-        #expect(abs(detection.boundingBox.minX - 0.2) < 1e-6)
-    }
-
-    @Test("drops low confidence, missing labels and ignored labels")
-    func filters() {
-        let results = objectDetections(
-            from: [
-                FakeObservation(confidence: 0.3),
-                FakeObservation(confidence: 0.6),
-                FakeObservation(topLabel: nil),
-                FakeObservation(topLabel: "person"),
-            ],
-            minimumConfidence: 0.5,
-            ignoredLabels: ["person"]
-        )
-        #expect(results.map(\.label) == ["chair"])
-    }
-
-    @Test("sorts by confidence and marks only walkable-into classes as hazards")
-    func sortsAndMarksHazards() {
-        let results = objectDetections(
-            from: [FakeObservation(confidence: 0.6, topLabel: "Cup"), FakeObservation(confidence: 0.9, topLabel: "Chair")],
-            minimumConfidence: 0.5
-        )
-        #expect(results.map(\.label) == ["chair", "cup"])
-        #expect(results.map(\.isHazard) == [true, false])
-    }
-}
-
 @Suite("T39 - class-specific detection threshold")
 struct ObjectDetectionConfidenceTests {
-
-    @Test("Different classes can use different confidence thresholds")
+    @Test("Different classes can use different confidence thresholds, case-insensitively")
     func classSpecificThresholds() {
-        let policy = DetectionConfidencePolicy(
-            defaultThreshold: 0.6,
-            thresholdsByLabel: [
-                "chair": 0.5,
-                "suitcase": 0.7
-            ]
-        )
+        let policy = DetectionConfidencePolicy(defaultThreshold: 0.6, thresholdsByLabel: ["chair": 0.5, "Suitcase": 0.7])
+        #expect(policy.accepts(label: "Chair", confidence: 0.55))
+        #expect(!policy.accepts(label: "suitcase", confidence: 0.65))
+        #expect(!policy.accepts(label: "cup", confidence: 0.55))
+        #expect(policy.accepts(label: "cup", confidence: 0.6))
+    }
 
-        let results = objectDetections(
-            from: [
-                FakeObservation(
-                    confidence: 0.55,
-                    topLabel: "Chair"
-                ),
-                FakeObservation(
-                    confidence: 0.55,
-                    topLabel: "Suitcase"
-                )
-            ],
-            confidencePolicy: policy
-        )
+    @Test("people need a surer detection than the default: they are the commonest false alarm")
+    func peopleAreStricter() {
+        #expect(DetectionConfidencePolicy.standard.threshold(for: "person") > DetectionConfidencePolicy.standard.defaultThreshold)
+        #expect(DetectionConfidencePolicy.rfdetr.threshold(for: "person") > DetectionConfidencePolicy.rfdetr.defaultThreshold)
+    }
 
-        #expect(results.map(\.label) == ["chair"])
+    @Test("only things one can walk into are hazards")
+    func hazardLabelsAreWalkIntoClasses() {
+        #expect(hazardLabels.contains("chair"))
+        #expect(!hazardLabels.contains("cup"))
+        #expect(!hazardLabels.contains("person"))
     }
 }
 

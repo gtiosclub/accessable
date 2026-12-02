@@ -5,13 +5,16 @@ import Foundation
 
 /// Knobs for `estimateDistance`.
 struct DistanceEstimationTuning: Sendable {
-    /// Do not report a distance unless this many readings survive outlier rejection.
+    /// Do not report a distance unless this many readings remain after trimming.
     var minimumValidSampleCount: Int = 9
-    /// Samples farther than this many robust standard deviations from the median are
-    /// treated as outliers.
-    var outlierMADMultiplier: Float = 3
-    /// Keeps nearly identical readings from making the outlier threshold exactly zero.
-    var minimumOutlierDeviation: Float = 0.02
+    /// Which quantile of the readings is the object's distance. Low, because what is in a
+    /// box is the object in front of whatever is behind it: between a chair's legs, past a
+    /// person's arms, through a bike's frame. The median of such a box lands on the wall
+    /// behind once background fills half of it; the 25th percentile stays on the object.
+    var nearQuantile: Float = 0.25
+    /// The nearest readings dropped first, as a fraction: LiDAR's flying pixels at an
+    /// object's edge sit between it and the camera and would otherwise pull the distance in.
+    var nearTrimFraction: Float = 0.05
     /// Fraction of the box's width and height, centred, that is sampled first. A detection
     /// box also contains background (between a chair's legs, beside a person's arms); its
     /// centre is much more likely to be the object. The whole box is only used when the
@@ -29,7 +32,7 @@ struct DistanceEstimationTuning: Sendable {
 ///   - region: The object's box in normalized depth-map coordinates (top-left origin), as
 ///     produced by `sensorRect(fromUpright:)`. Parts outside the map are ignored.
 ///   - depth: The filtered depth map.
-/// - Returns: The median depth along the optical axis in metres, with how many readings
+/// - Returns: The near-quantile depth along the optical axis in metres, with how many readings
 ///   supported it and how much they agreed; nil when the box has too little usable depth.
 func estimateDistance(
     region: CGRect,
@@ -67,20 +70,16 @@ private func pixelRange(_ lower: CGFloat, _ upper: CGFloat, count: Int) -> Range
     return start ..< end
 }
 
-/// Median after median-absolute-deviation outlier rejection, with the interquartile range
-/// of what remains as the spread.
+/// The near quantile after dropping the nearest few readings, with the interquartile range of
+/// what remains as the spread.
 private func robustDistance(_ samples: [Float], tuning: DistanceEstimationTuning) -> DistanceEstimate? {
-    guard samples.count >= tuning.minimumValidSampleCount else { return nil }
-
-    let initialMedian = quantile(samples, 0.5)
-    let deviation = max(quantile(samples.map { abs($0 - initialMedian) }, 0.5) * 1.4826, tuning.minimumOutlierDeviation)
-    let limit = tuning.outlierMADMultiplier * deviation
-    let retained = samples.filter { abs($0 - initialMedian) <= limit }
-    guard retained.count >= tuning.minimumValidSampleCount else { return nil }
+    let sorted = samples.sorted()
+    let trimmed = Array(sorted.dropFirst(Int(Float(sorted.count) * tuning.nearTrimFraction)))
+    guard trimmed.count >= tuning.minimumValidSampleCount else { return nil }
 
     return DistanceEstimate(
-        meters: quantile(retained, 0.5),
-        validSampleCount: retained.count,
-        spread: quantile(retained, 0.75) - quantile(retained, 0.25)
+        meters: quantile(trimmed, tuning.nearQuantile),
+        validSampleCount: trimmed.count,
+        spread: quantile(trimmed, 0.75) - quantile(trimmed, 0.25)
     )
 }

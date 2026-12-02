@@ -115,8 +115,32 @@ enum SpokenPhrasing {
         case .stepUp: "Step up"
         case .stepDown: "Step down"
         case .dropOff: "Drop-off"
+        case .stairsUp: "Stairs going up"
+        case .stairsDown: "Stairs going down"
         case .unknown: "Uneven ground"
         }
+    }
+
+    // MARK: - Names in warnings
+
+    /// Labels a warning keeps: things that move, where what they are changes what to do (a
+    /// person may step aside, a car will not).
+    static let movingLabels: Set<String> = [
+        "person", "bicycle", "motorcycle", "car", "bus", "truck", "train", "scooter",
+        "dog", "cat", "horse", "stroller", "wheelchair",
+    ]
+
+    /// What a warning calls something in the path. Anything that stays put is "Obstacle",
+    /// unless its shape named it ("Wall", "Pole"): a model calls the same bollard a post one
+    /// frame and a fire hydrant the next, and a wrong name makes a right warning sound wrong.
+    /// The user needs to know that something is in the way and how to get round it.
+    /// Descriptions the user asks for (Describe, Ask AI) still use the model's own label.
+    static func warningName(for detection: Detection) -> String {
+        let label = detection.label.lowercased()
+        let name = movingLabels.contains(label) || Detection.genericLabels.contains(label)
+            ? detection.label
+            : Detection.obstacleLabel
+        return name.prefix(1).uppercased() + name.dropFirst()
     }
 
     /// "Drop-off 2 metres ahead."
@@ -136,12 +160,19 @@ enum SpokenPhrasing {
     /// How far one sidestep moves a walker, in metres; what "One step right" means.
     static let stepLength: Float = 0.5
 
-    /// The sentence for something blocking the path, at the urgency of its distance band:
+    /// The sentence for something blocking the path, at the urgency of its distance band.
+    /// Every one ends with what to do: a warning that only says something is there leaves the
+    /// user standing in front of it.
     ///
-    /// - normal: "Chair ahead, 3 metres. Keep left." — how far, and which way round when known.
-    /// - high: "Wall ahead. Keep left." — the instruction comes from `path`.
-    /// - critical: "Stop. One step left." — what to do, in as few words as possible. The
-    ///   screen shows what it is; without advice it is "Stop. Wall ahead."
+    /// - normal: "Obstacle ahead, 3 metres. Keep left." — how far, and which way round.
+    /// - high: "Wall ahead. Keep left."
+    /// - critical: "Stop. One step left." — what to do, in as few words as possible; the
+    ///   screen shows what it is.
+    ///
+    /// When nothing says which way round (no path plan, nothing beside it to judge by), the
+    /// instruction is the safe default rather than nothing: slow down and step round it, or
+    /// at "Stop", turn slowly to find a clear way. A person gets "let them pass": people
+    /// usually step aside.
     ///
     /// Short on purpose: a warning is heard while walking, and the band already says how
     /// close. The place is always "ahead" because the thing is in the corridor; the side
@@ -153,37 +184,54 @@ enum SpokenPhrasing {
         for detection: Detection, priority: AnnouncementPriority, path: PathAssessment?,
         passSide: PassSide = .unjudged, usesMetricUnits: Bool = true
     ) -> String {
-        let name = detection.label.prefix(1).uppercased() + detection.label.dropFirst()
+        let name = warningName(for: detection)
         let place = placeInPath(detection.bearing)
-        var sentences: [String] = []
+        let isPerson = detection.label.lowercased() == "person"
         if priority == .critical {
-            let advice = advice(for: path, bearing: detection.bearing, critical: true, passSide: passSide)
-            return advice.map { "Stop. \($0)" } ?? "Stop. \(name) \(place)."
-        } else if priority == .normal, let distance = detection.distance {
+            if let advice = advice(for: path, bearing: detection.bearing, critical: true, passSide: passSide) {
+                return "Stop. \(advice)"
+            }
+            return "Stop. \(name) \(place). \(isPerson ? waitForPerson : findClearWay)"
+        }
+        var sentences: [String] = []
+        if priority == .normal, let distance = detection.distance {
             sentences.append("\(name) \(place), \(hedgedDistance(distance, accuracy: detection.distanceAccuracy, usesMetricUnits: usesMetricUnits)).")
         } else {
             sentences.append("\(name) \(place).")
         }
         // Every band says which way round when it can: the first warning is the one that
-        // leaves time to step aside.
-        if let advice = advice(for: path, bearing: detection.bearing, critical: false, passSide: passSide) {
-            sentences.append(advice)
-        }
+        // leaves time to step aside. Without a way round, the safe default.
+        let fallback = path?.clearDirection == .blocked ? noWayRoundYet : isPerson ? slowForPerson : stepRound
+        sentences.append(advice(for: path, bearing: detection.bearing, critical: false, passSide: passSide) ?? fallback)
         return sentences.joined(separator: " ")
     }
 
-    /// "Car approaching from your right." / "Stop. Cyclist from your left." (T34)
+    /// The instruction when nothing says which way round, before "Stop".
+    static let stepRound = "Slow down and step round it."
+    /// The same at "Stop": too close to step round blind, so look for the way first.
+    static let findClearWay = "Turn slowly to find a clear way."
+    /// A person ahead, short of "Stop": most people step aside for someone coming.
+    static let slowForPerson = "Slow down and let them pass."
+    /// A person right in front.
+    static let waitForPerson = "Wait for them to move."
+    /// The way ahead is blocked and no side is open yet, short of "Stop".
+    static let noWayRoundYet = "No clear path. Slow down and turn slowly to find one."
+
+    /// "Car approaching from your right. Wait for it to pass." / "Stop. Bicycle from your
+    /// left. Stay still until it passes." (T34)
     ///
     /// Where it is coming *from* rather than where it is, which is what the listener needs:
     /// a static obstacle is somewhere to be avoided, while an approaching one is a direction
-    /// to turn away from.
+    /// to turn away from. Something coming straight at the user is stepped away from; anything
+    /// else is waited for, because stepping sideways can step into its path.
     static func guidance(for threat: ApproachThreat, priority: AnnouncementPriority) -> String {
         let name = threat.label.prefix(1).uppercased() + threat.label.dropFirst()
         let side = approachSide(threat.bearing)
+        let headOn = threat.bearing.side == .ahead
         if priority == .critical {
-            return "Stop. \(name) \(side)."
+            return "Stop. \(name) \(side). \(headOn ? "Step to one side." : "Stay still until it passes.")"
         }
-        return "\(name) approaching \(side)."
+        return "\(name) approaching \(side). \(headOn ? "Keep to one side." : "Wait for it to pass.")"
     }
 
     /// "from your left" / "from behind" / "ahead" — the direction an approach is coming from.
@@ -196,11 +244,30 @@ enum SpokenPhrasing {
         }
     }
 
-    /// "Step down ahead, 2 metres." / "Stop. Drop-off ahead."
+    /// "Step down ahead, 2 metres. Slow down and find the edge." / "Stop. Drop-off ahead.
+    /// Step back and go round it." Always with what to do about it.
     static func guidance(for hazard: ElevationHazard, priority: AnnouncementPriority, usesMetricUnits: Bool = true) -> String {
         let name = name(of: hazard.type)
-        if priority == .critical { return "Stop. \(name) ahead." }
-        return "\(name) ahead, \(shortDistance(Double(hazard.distance), usesMetricUnits: usesMetricUnits))."
+        if priority == .critical {
+            let action = switch hazard.type {
+            case .stairsDown: "Find the edge and the handrail before going on."
+            case .stairsUp: "Find the first step and the handrail."
+            case .dropOff: "Step back and go round it."
+            case .stepDown: "Find the edge before stepping down."
+            case .stepUp: "Find the step before going on."
+            case .unknown: "Check the ground ahead before going on."
+            }
+            return "Stop. \(name) ahead. \(action)"
+        }
+        let action = switch hazard.type {
+        case .stairsDown: "Slow down and find the handrail."
+        case .stairsUp: "Slow down and find the first step."
+        case .dropOff: "Slow down and keep back from the edge."
+        case .stepDown: "Slow down and find the edge."
+        case .stepUp: "Slow down and step up."
+        case .unknown: "Slow down and check the ground."
+        }
+        return "\(name) ahead, \(shortDistance(Double(hazard.distance), usesMetricUnits: usesMetricUnits)). \(action)"
     }
 
     /// "One step left." / "Bear right, 2 o'clock." / "Keep right." / "Turn left to get round
@@ -230,9 +297,10 @@ enum SpokenPhrasing {
             return sidestep(path.sidestep, ahead: path.blockedDistance, side: path.clearDirection == .left ? "left" : "right")
         case .blocked:
             if let turn = path.turn { return turn == .left ? "Turn left to get round it." : "Turn right to get round it." }
+            // Short of "Stop", nil: no way round is known, and `guidance` adds the default.
             return critical ? "No clear path. Turn around slowly." : nil
         case .ahead:
-            if path.isNarrow { return "Narrow gap ahead." }
+            if path.isNarrow { return "Narrow gap ahead. Go straight, slowly." }
             if let sidestep = path.sidestep, abs(sidestep) >= 0.15 {
                 return sidestep < 0 ? "Keep left." : "Keep right."
             }

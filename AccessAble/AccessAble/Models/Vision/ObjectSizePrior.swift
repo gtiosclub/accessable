@@ -110,3 +110,44 @@ func distanceRange(
     guard near.isFinite, far.isFinite, near > 0, far >= near else { return nil }
     return near ... far
 }
+
+// MARK: - Checking a measured distance against size
+
+/// What to make of a LiDAR distance for a recognized object, given how big its box is.
+enum DepthSizeVerdict: Equatable, Sendable {
+    /// The distance fits the object's size: use it.
+    case useDepth
+    /// LiDAR hit something nearer than the object (a pole in front of a distant person):
+    /// place the object by its size instead. Whatever is nearer is the geometry's to find.
+    case useSizeEstimate
+    /// A person or vehicle the wrong size for where it is: most likely not one at all
+    /// (a mannequin, a reflection, a bin read as a car). Dropped.
+    case reject
+}
+
+/// Labels a size mismatch rejects: the commonest false alarms, and the ones whose warnings
+/// matter most when they are real, so being sure of them is worth a missed frame.
+let sizeCheckedLabels: Set<String> = ["person", "bicycle", "motorcycle", "car", "bus", "truck", "train", "scooter"]
+
+/// Whether `measured` metres fits a box whose size alone says the object is `sizeRange` away
+/// (`distanceRange(box:orientation:prior:intrinsics:)`). Adapted from Resonate's
+/// `ObjectCatalog.sizeFits` (chimkenIJ/resonate).
+///
+/// The fit is loose (`tolerance`), because priors are ranges and boxes are rough; it is only
+/// meant to catch the gross mismatches. Without a range (no prior for the label, or the box
+/// touches the frame edge) the measurement stands.
+func judgeDepth(
+    _ measured: Float,
+    label: String,
+    sizeRange: ClosedRange<Float>?,
+    tolerance: ClosedRange<Float> = 0.4 ... 1.8
+) -> DepthSizeVerdict {
+    guard let sizeRange, measured.isFinite, measured > 0 else { return .useDepth }
+    let nearest = sizeRange.lowerBound * tolerance.lowerBound
+    let farthest = sizeRange.upperBound * tolerance.upperBound
+    if (nearest ... farthest).contains(measured) || !sizeCheckedLabels.contains(label.lowercased()) { return .useDepth }
+    // Far nearer than its size says: something stands in front of it.
+    if measured < nearest { return .useSizeEstimate }
+    // Far beyond: at that distance the box would make it a giant.
+    return .reject
+}

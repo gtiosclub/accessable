@@ -44,10 +44,9 @@ private let compiledModel = Task {
     try await MLModel.compileModel(at: repoRoot.appending(path: "AccessAble/AccessAble/Resources/dfine_n_coco.mlpackage"))
 }
 
-/// What the app runs on a frame: the object model (T13) and people detection (T14).
+/// What the app runs on a frame: the object model, which finds people too (T13, T14).
 private func detectWithAppDetectors() async throws -> (URL) throws -> [Detection] {
     let objects = DETRObjectDetector(compiledModelURL: try await compiledModel.value)
-    let people = PeopleDetector()
     // Load the model now so the first frame's time is detection, not loading.
     if let blank = CGContext(data: nil, width: 64, height: 64, bitsPerComponent: 8, bytesPerRow: 0,
                              space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)?.makeImage() {
@@ -56,7 +55,6 @@ private func detectWithAppDetectors() async throws -> (URL) throws -> [Detection
     return { url in
         let (image, orientation) = try loadTestImage(at: url)
         return try objects.detect(cgImage: image, orientation: orientation)
-            + people.detect(cgImage: image, orientation: orientation)
     }
 }
 

@@ -51,13 +51,28 @@ struct ElevationHazardDetectorTests {
         #expect(abs(hazard.heightChange - 0.15) < 0.02)
     }
 
-    @Test("a low 6 cm curb remains detectable above the documented 5 cm noise floor")
+    @Test("a low 10 cm kerb is still found")
     func lowCurb() throws {
-        let samples = groundProfile(from: 0.2, to: 2.0) { $0 < 1.0 ? 0 : 0.06 }
+        let samples = groundProfile(from: 0.2, to: 2.0) { $0 < 1.0 ? 0 : 0.10 }
 
         let hazard = try #require(detectElevationHazards(samples: samples).first)
         #expect(hazard.type == .stepUp)
-        #expect(abs(hazard.heightChange - 0.06) < 0.02)
+        #expect(abs(hazard.heightChange - 0.10) < 0.02)
+    }
+
+    @Test("6 cm is inside raw LiDAR's frame-to-frame noise, and not a kerb")
+    func sixCentimetresIsNoise() {
+        let samples = groundProfile(from: 0.2, to: 2.0) { $0 < 1.0 ? 0 : 0.06 }
+        #expect(detectElevationHazards(samples: samples).isEmpty)
+    }
+
+    @Test("a change the bins either side don't keep is one noisy bin, not a step")
+    func needsNextBinToAgree() {
+        var tuning = ElevationTuning.default
+        tuning.smoothingWindow = 1
+        // One 10 cm bin down 12 cm, then straight back: shorter than a kerb is wide.
+        let samples = groundProfile(from: 0.2, to: 2.0) { (1.0 ..< 1.1).contains($0) ? -0.12 : 0 }
+        #expect(detectElevationHazards(samples: samples, tuning: tuning).filter { $0.type != .unknown }.isEmpty)
     }
 
     @Test("a 1:12 ramp is not a hazard")

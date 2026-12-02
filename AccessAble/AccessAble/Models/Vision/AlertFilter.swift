@@ -34,8 +34,8 @@ enum DangerLevel: Int, Codable, CaseIterable, Comparable, Sendable {
 
     init(of hazard: ElevationHazardType) {
         self = switch hazard {
-        case .dropOff, .stepDown: .critical
-        case .stepUp: .high
+        case .dropOff, .stepDown, .stairsDown: .critical
+        case .stepUp, .stairsUp: .high
         case .unknown: .low
         }
     }

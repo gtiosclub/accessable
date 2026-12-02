@@ -180,8 +180,6 @@ final class DETRObjectDetector: ObjectDetecting, @unchecked Sendable {
     }
 
     let confidencePolicy: DetectionConfidencePolicy
-    /// People come from T14's dedicated detector; reporting them here too would double them.
-    let ignoredLabels: Set<String> = ["person"]
     /// The package's name without extension, for the developer readout.
     let modelName: String
 
@@ -236,7 +234,7 @@ final class DETRObjectDetector: ObjectDetecting, @unchecked Sendable {
         guard let confidence, let coordinates else { return [] }
         return detrDetections(
             confidence: confidence, coordinates: coordinates, confidencePolicy: confidencePolicy,
-            ignoredLabels: ignoredLabels, classLabels: loaded.labels
+            classLabels: loaded.labels
         )
     }
 

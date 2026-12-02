@@ -50,10 +50,12 @@ struct PathWarning: Sendable, Equatable {
 ///
 /// The subject is the path, not each object. Whatever is nearest in the walking corridor
 /// sets the state — clear, or blocked at one of the distance bands — and the user hears one
-/// warning about it, with the way round from `PathAssessment` ("Keep left"). It is said again
-/// only if the user keeps going towards it: on reaching "Stop", and in "Stop" when they are
-/// still closing in after `repeatInterval`. A band in between is a buzz. When the path clears,
-/// a silent event stops the warning's buzz; nothing more is said.
+/// warning about it, always with what to do: the way round from `PathAssessment` ("Keep left"),
+/// or how to find one. It is said again when there is a way round the user hasn't heard (the
+/// first, or the other side), and when the user keeps going towards it: on reaching "Stop", and
+/// in "Stop" when they are still closing in after `repeatInterval`. A band in between with
+/// nothing new is a buzz. When the path clears, a silent event stops the warning's buzz.
+/// `currentWarning`, which the screen shows, is only ever what has been passed on to be said.
 ///
 /// What keeps it quiet:
 /// - A band must hold for `confirmationFrames` frames before it counts, so one frame of
@@ -61,17 +63,18 @@ struct PathWarning: Sendable, Equatable {
 ///   exception: the object is already confirmed, and at 1.2 m there is no frame to spare.
 /// - Leaving a band outward needs `hysteresis` metres beyond its threshold, so an object
 ///   sitting on a threshold does not toggle.
-/// - Nothing is spoken within `minimumInterval` of the last announcement unless it is more
-///   urgent than that announcement was.
-/// - Track identity is never relied on. Geometric obstacles get a fresh ID whenever their
-///   cluster splits or their box jumps, and keying on IDs made every jump a new object.
+/// - How often anything is spoken is `SpeechBudget`'s decision, the one limit across every
+///   announcer. A warning it holds back is undone (`delivered(_:)`) and tried again.
+/// - Track identity is never relied on alone. Geometric obstacles get a fresh ID whenever their
+///   cluster splits or their box jumps, so the same obstacle is also recognised by its world
+///   position (`samePlaceRadius`): back in view with the same way round, it isn't said again.
 ///
 /// Kerbs, steps and drop-offs follow the same band rules, one state per hazard type, and a
 /// repeat is held back for `hazardRepeatInterval` because kerb detection flickers.
 ///
 /// With an `alertFilter`, the user's distance replaces the outermost band and anything below
 /// their danger bar is left out, except inside the "Stop" band, which is never filtered.
-/// Drop-offs are never filtered either, and keep at least the default warning distance.
+/// Drop-offs and stairs going down are never filtered either, and warn on `edgeThresholds`.
 ///
 /// Output goes to the shared `AnnouncementSink`; the announcement engine (3.3) decides how
 /// and whether to speak it, given the user's profile.
@@ -91,11 +94,12 @@ struct ObstacleAnnouncer: Sendable {
     /// The same once the user has been told which way to go. They are moving onto the clear
     /// line and waiting to hear "Straight ahead now", so it comes sooner.
     var guidedClearAfter: TimeInterval = 0.4
-    /// Minimum gap between two announcements, unless the second is more urgent.
-    var minimumInterval: TimeInterval = 2.5
     /// After the path clears, the same band is not announced again for this long. A
     /// detection flickering at the corridor edge would otherwise alternate with "Path clear".
     var rearmInterval: TimeInterval = 4.0
+    /// While the path stays blocked, a different obstacle becoming the nearest is said, but no
+    /// sooner than this after the last warning, so clutter that trades places can't chatter.
+    var newObstacleInterval: TimeInterval = 3
     /// A new direction must hold for this long before it counts as a change of advice.
     var adviceStableFor: TimeInterval = 1.0
     /// While still in the nearest band, and still walking towards it, the warning is repeated
@@ -104,11 +108,6 @@ struct ObstacleAnnouncer: Sendable {
     /// How much nearer the subject must be than when last spoken about for a repeat: the user
     /// kept going towards it rather than stopping or stepping round.
     var closingDistance: Float = 0.3
-    /// For something without a world position: a warning short of "Stop" about the same kind of
-    /// thing as one spoken this recently is sent haptic-only, unless it says which way to go.
-    /// With a position, `warnedPlaces` decides instead. The buzz is the same for every obstacle,
-    /// so this is kept short.
-    var quietRepeatWindow: TimeInterval = 8
     /// What the user asked to hear about. nil hears everything at `thresholds`.
     var alertFilter: AlertFilter?
     /// A detection this close to the map's blocked distance is what is blocking the path,
@@ -118,7 +117,7 @@ struct ObstacleAnnouncer: Sendable {
     var hazardRepeatInterval: TimeInterval = 8.0
     /// Surface hazards worth speaking. `.unknown` is a hole in depth coverage, which dark
     /// or glossy floors produce constantly; it stays in the observation for the UI only.
-    var announcedHazardTypes: Set<ElevationHazardType> = [.stepUp, .stepDown, .dropOff]
+    var announcedHazardTypes: Set<ElevationHazardType> = [.stepUp, .stepDown, .dropOff, .stairsUp, .stairsDown]
     /// An announcement not delivered within this long is stale; the engine may drop it. Long
     /// enough to wait out one sentence already being spoken (a turn from Maps, say): a warning
     /// is announced once per band, so one that goes stale in the queue is never heard.
@@ -145,9 +144,15 @@ struct ObstacleAnnouncer: Sendable {
         /// Where the subject was when last spoken about, so a repeat needs the user to have
         /// kept closing in.
         var spokenDistance: Float?
+        /// The side the last spoken warning sent the user, so a different side is news.
+        var spokenSide: TurnSide?
         /// The last band ever spoken and when, across episodes, for re-arming.
         var lastSpokenBand: Int?
         var lastSpoken: TimeInterval = -.infinity
+        /// What the last spoken warning was about, across episodes: re-arming waits only for
+        /// that same obstacle flickering at the corridor's edge, not for the next one.
+        var lastSpokenTrack: UUID?
+        var lastSpokenPosition: SIMD3<Float>?
 
         mutating func observe(
             distance: Float?, at time: TimeInterval, bands: [Float], rules: ObstacleAnnouncer,
@@ -191,8 +196,13 @@ struct ObstacleAnnouncer: Sendable {
 
         mutating func spoke(
             band: Int, direction: ClearDirection?, isStop: Bool, directed: Bool = false,
-            withAdvice: Bool = false, at time: TimeInterval
+            withAdvice: Bool = false, side: TurnSide? = nil, about subject: Detection? = nil, at time: TimeInterval
         ) {
+            if let side { spokenSide = side }
+            if let subject {
+                lastSpokenTrack = subject.trackID
+                lastSpokenPosition = subject.worldPosition
+            }
             announcedBand = band
             announcedDirection = direction
             lastSpokenBand = band
@@ -209,6 +219,7 @@ struct ObstacleAnnouncer: Sendable {
             warned = false
             directed = false
             spokeAdvice = false
+            spokenSide = nil
             spokenDistance = nil
         }
     }
@@ -222,11 +233,6 @@ struct ObstacleAnnouncer: Sendable {
     private var pendingDirection: ClearDirection?
     private var pendingSince: TimeInterval = -.infinity
     private var hazards: [ElevationHazardType: BandState] = [:]
-    private var lastAnnouncement: TimeInterval = -.infinity
-    private var lastPriority: AnnouncementPriority?
-    /// The kind of thing the last spoken path warning was about, and when.
-    private var lastWarnedLabel: String?
-    private var lastWarnedAt: TimeInterval = -.infinity
     /// The debounced advice as of the last frame, phrased with that frame's detail when the
     /// two agree.
     private var advicePath: PathAssessment?
@@ -235,24 +241,23 @@ struct ObstacleAnnouncer: Sendable {
     private var passSide: TurnSide?
     /// How far beside the subject, past it, another detection makes that side not open.
     var passClearance: Double = 1.5
-    /// Where warnings were spoken, in world coordinates, the band and when. Something within
-    /// `samePlaceRadius` of one is the same obstacle seen again: it drops out of view for a
-    /// moment and comes back, and that is no reason to say it again.
-    private var warnedPlaces: [(position: SIMD3<Float>, band: Int, at: TimeInterval)] = []
-    /// How near a warned place something must be to be the same obstacle, in metres.
-    var samePlaceRadius: Float = 2
+    /// Where warnings were spoken, in world coordinates, the band, the side the user was sent
+    /// and when. Something within `samePlaceRadius` of one is the same obstacle seen again: it
+    /// drops out of view for a moment and comes back, and that is no reason to say it again,
+    /// as long as the way round the user heard is still the way round.
+    private var warnedPlaces: [WarnedPlace] = []
+    private struct WarnedPlace { var position: SIMD3<Float>; var band: Int; var side: TurnSide?; var at: TimeInterval }
+    /// How near a warned place something must be to be the same obstacle, in metres. LiDAR
+    /// places a pole to well inside this; the next obstacle along is usually farther.
+    var samePlaceRadius: Float = 1
     /// How long a warned place is remembered.
     var placeMemory: TimeInterval = 30
 
     /// The state from just before the last path warning was emitted, so it can be undone if that
     /// warning never reached the user (`delivered(_:)`): with one warning per obstacle, a
     /// warning dropped downstream and still counted as said would leave the user unwarned.
-    private var undo: (id: UUID, path: BandState, lastAnnouncement: TimeInterval, lastPriority: AnnouncementPriority?,
-                       lastWarnedLabel: String?, lastWarnedAt: TimeInterval,
-                       warnedPlaces: [(position: SIMD3<Float>, band: Int, at: TimeInterval)])?
+    private var undo: (id: UUID, path: BandState, warnedPlaces: [WarnedPlace])?
 
-    /// The gap's state at the start of the frame, for undoing a held-back warning.
-    private var gateBefore: (lastAnnouncement: TimeInterval, lastPriority: AnnouncementPriority?)?
     /// Counts path warnings, to give each its own dedup key.
     private var warningSerial = 0
     private var hazardUndo: [(id: UUID, type: ElevationHazardType, state: BandState)] = []
@@ -264,16 +269,15 @@ struct ObstacleAnnouncer: Sendable {
         // A kerb or step is said once per band too, and its turn of the gap goes back with it.
         for (id, type, state) in hazardUndo where !passed.contains(id) {
             hazards[type] = state
-            if let gateBefore { lastAnnouncement = gateBefore.lastAnnouncement; lastPriority = gateBefore.lastPriority }
         }
         hazardUndo = []
-        defer { undo = nil }
+        // The screen shows only what was said, so it follows the undo.
+        defer {
+            undo = nil
+            currentWarning = warning()
+        }
         guard let undo, !passed.contains(undo.id) else { return }
         path = undo.path
-        lastAnnouncement = undo.lastAnnouncement
-        lastPriority = undo.lastPriority
-        lastWarnedLabel = undo.lastWarnedLabel
-        lastWarnedAt = undo.lastWarnedAt
         warnedPlaces = undo.warnedPlaces
     }
 
@@ -324,7 +328,6 @@ struct ObstacleAnnouncer: Sendable {
         // What can be undone is only ever this frame's.
         undo = nil
         hazardUndo = []
-        gateBefore = (lastAnnouncement, lastPriority)
         var events: [AnnouncementEvent] = []
         if let event = pathAnnouncement(
             for: objects, path: assessment, blockedAhead: blockedAhead, at: time, isUserMoving: isUserMoving, now: now,
@@ -348,10 +351,12 @@ struct ObstacleAnnouncer: Sendable {
                 best = candidate
             }
         }
-        if let band = path.band, let subject {
+        // Only what has been said: a warning still waiting on the speech budget, or one this
+        // announcer chose not to repeat, isn't outlined or shown as an instruction.
+        if let band = path.band, path.announcedBand != nil, let subject {
             let isStop = band == bands.count - 1
             consider(PathWarning(
-                name: subject.label.prefix(1).uppercased() + subject.label.dropFirst(),
+                name: SpokenPhrasing.warningName(for: subject),
                 distance: path.lastDistance.map(Double.init),
                 isStop: isStop,
                 advice: SpokenPhrasing.advice(for: advicePath, bearing: subject.bearing, critical: isStop, passSide: .judged(passSide))
@@ -362,7 +367,7 @@ struct ObstacleAnnouncer: Sendable {
             ))
         }
         for (type, state) in hazards {
-            guard let band = state.band, let distance = state.lastDistance else { continue }
+            guard let band = state.band, state.announcedBand != nil, let distance = state.lastDistance else { continue }
             let (priority, _) = urgency(of: type, band: band, of: hazardBands(for: type).count)
             consider(PathWarning(
                 name: SpokenPhrasing.name(of: type), distance: Double(distance),
@@ -428,9 +433,16 @@ struct ObstacleAnnouncer: Sendable {
         return order.first(where: isOpen)
     }
 
-    /// A drop-off keeps at least the default warning distance, whatever the user chose.
+    /// Bands for an edge someone can fall from (a drop-off, stairs going down), farthest
+    /// first. "Stop" comes at 2 m rather than 1.2 m: at walking pace that is under a
+    /// second and a half, and the edge has to be found before the foot goes over it.
+    var edgeThresholds: [Float] = [3.0, 2.0]
+
+    /// A drop-off or stairs going down warns from at least `edgeThresholds`, whatever the
+    /// user chose, and says "Stop" at 2 m.
     private func hazardBands(for type: ElevationHazardType) -> [Float] {
-        type == .dropOff && (bands.first ?? 0) < (thresholds.first ?? 0) ? thresholds : bands
+        guard type.isFallRisk, let warn = edgeThresholds.first, let stop = edgeThresholds.last else { return bands }
+        return [max(bands.first ?? warn, warn), stop]
     }
 
     // MARK: - The path
@@ -496,7 +508,10 @@ struct ObstacleAnnouncer: Sendable {
             nil
         }
 
-        if path.band != nil, let subject {
+        // Seen this frame, rather than held while the clear is confirmed. A way round worked
+        // out from a frame without the obstacle in it is a way round nothing.
+        let seenNow = distance != nil
+        if path.band != nil, seenNow, let subject {
             passSide = Self.passSide(
                 of: subject, among: objects.map(\.detection), routeSide: routeSide,
                 avoiding: avoiding, previous: passSide, clearance: passClearance
@@ -550,30 +565,54 @@ struct ObstacleAnnouncer: Sendable {
         let hasAdvice = SpokenPhrasing.advice(
             for: advicePath, bearing: subject.bearing, critical: false, passSide: .judged(passSide)
         ) != nil
-        // One warning per obstacle, with the way round. It is said again only when the user
-        // keeps going towards it: into "Stop", or still closing in once there. A nearer band in
-        // between is a buzz, and a change of direction waits for the "Stop" that carries it.
+        let currentSide = side(of: advicePath) ?? spokenPassSide
+        // A way round the user hasn't heard: the first one this episode, or the other side
+        // from the one they were sent. Both are said whatever the band does, since a warning
+        // that only identifies the obstacle leaves the user with nothing to do.
+        let directionFound = seenNow && hasAdvice && !path.spokeAdvice
+        // Whether this is what the last warning was about. Nothing to tell them apart by (no
+        // track in common, no positions) counts as the same.
+        let sameAsLastSpoken: Bool = {
+            if let track = subject.trackID, track == path.lastSpokenTrack { return true }
+            if let here = subject.worldPosition, let there = path.lastSpokenPosition {
+                return simd_distance(here, there) <= samePlaceRadius
+            }
+            return true
+        }()
+        // The path never cleared, but what blocks it now is something else: in a plaza of
+        // tables and planters the corridor stays blocked from one to the next, and each one
+        // is news. Not when it is back where it was already said, with the same way round.
+        let newObstacle = seenNow && !sameAsLastSpoken && time - path.lastSpoken >= newObstacleInterval
+            && !(subject.worldPosition.map { position in
+                warnedPlaces.contains { simd_distance($0.position, position) <= samePlaceRadius && $0.side == currentSide && $0.side != nil }
+            } ?? false)
+        let sideChanged = seenNow && currentSide != nil && path.spokenSide != nil && currentSide != path.spokenSide
+        // One warning per obstacle, with the way round. It is said again when the way round is
+        // new or has changed, and when the user keeps going towards it: into "Stop", or still
+        // closing in once there. A nearer band in between with nothing new to say is a buzz.
         let shouldSpeak: Bool
         var escalationBuzz = false
         if let announced = path.announcedBand {
             if band > announced {
                 shouldSpeak = true
-                escalationBuzz = band != stopBand
+                escalationBuzz = band != stopBand && !directionFound && !sideChanged && !newObstacle
             } else if band == announced {
-                // The first warning had no way round and now there is one: that one is news.
-                let directionFound = hasAdvice && !path.spokeAdvice
                 let closer = (path.lastDistance ?? .infinity) <= (path.spokenDistance ?? .infinity) - closingDistance
                 let keptGoing = band == stopBand && isUserMoving && closer && time - path.lastSpoken >= repeatInterval
-                shouldSpeak = directionFound || keptGoing
+                shouldSpeak = directionFound || sideChanged || newObstacle || keptGoing
             } else {
-                // Receding: nothing to say, but coming back in is news again.
+                // Receding: nothing to say, but coming back in is news again. Unless what's
+                // there now is a different obstacle.
                 path.announcedBand = band
-                shouldSpeak = false
+                shouldSpeak = newObstacle
             }
         } else {
-            // A new episode. Re-announcing the band just spoken, right after clearing, is
-            // the corridor-edge flicker this is meant to silence.
-            let rearmed = path.lastSpokenBand.map { band > $0 || time - path.lastSpoken >= rearmInterval } ?? true
+            // A new episode. Re-announcing the band just spoken, right after clearing, about the
+            // same obstacle is the corridor-edge flicker this is meant to silence. The next
+            // obstacle along is news however soon it comes.
+            let rearmed = path.lastSpokenBand.map {
+                band > $0 || time - path.lastSpoken >= rearmInterval || !sameAsLastSpoken
+            } ?? true
             shouldSpeak = rearmed
         }
         guard shouldSpeak else { return nil }
@@ -582,34 +621,33 @@ struct ObstacleAnnouncer: Sendable {
         // `samePlaceRadius` and no nearer than then, is that obstacle again: it dropped out of
         // view and came back. Nothing is sent, not even a buzz, which the engine would speak to
         // someone with haptics off; the episode counts as told, so coming nearer is still news.
+        // Only when that warning gave a way round and it is still the way round: otherwise the
+        // user would have an obstacle with nothing said about how to get past it.
         warnedPlaces.removeAll { time - $0.at > placeMemory }
         if path.announcedBand == nil, let position = subject.worldPosition,
-           warnedPlaces.contains(where: { simd_distance($0.position, position) <= samePlaceRadius && band <= $0.band }) {
-            path.spoke(band: band, direction: direction, isStop: band == stopBand, withAdvice: true, at: time)
+           warnedPlaces.contains(where: {
+               simd_distance($0.position, position) <= samePlaceRadius && band <= $0.band
+                   && $0.side != nil && $0.side == currentSide
+           }) {
+            path.spoke(band: band, direction: direction, isStop: band == stopBand, withAdvice: true,
+                       side: currentSide, about: subject, at: time)
             return nil
         }
 
         // Obstruction Ahead → Warning, even when the speech says which way to go round it.
         let (priority, haptic) = urgency(ofBand: band, of: bands.count)
-        let before = (path, lastAnnouncement, lastPriority, lastWarnedLabel, lastWarnedAt, warnedPlaces)
-        guard admit(priority, at: time) else { return nil }
-        // Without a position, the same kind of thing again soon, with no way round to give, is a
-        // buzz: it may be the same thing or the next chair in a row of them.
-        let quietRepeat = path.announcedBand == nil && subject.worldPosition == nil && band < stopBand && !hasAdvice
-            && subject.label == lastWarnedLabel && time - lastWarnedAt < quietRepeatWindow
-        let hapticOnly = escalationBuzz || quietRepeat
+        let before = (path, warnedPlaces)
+        // Every new obstacle is said, with what to do; only a nearer band with nothing new is a buzz.
+        let hapticOnly = escalationBuzz
         path.spoke(
             band: band, direction: direction, isStop: band == stopBand,
-            directed: !hapticOnly && (side(of: advicePath) ?? spokenPassSide) != nil,
-            withAdvice: !hapticOnly && hasAdvice, at: time
+            directed: !hapticOnly && currentSide != nil,
+            withAdvice: !hapticOnly && hasAdvice,
+            side: hapticOnly ? nil : currentSide, about: hapticOnly ? nil : subject, at: time
         )
-        if !hapticOnly {
-            lastWarnedLabel = subject.label
-            lastWarnedAt = time
-            if let position = subject.worldPosition {
-                warnedPlaces.removeAll { simd_distance($0.position, position) <= samePlaceRadius }
-                warnedPlaces.append((position, band, time))
-            }
+        if !hapticOnly, let position = subject.worldPosition {
+            warnedPlaces.removeAll { simd_distance($0.position, position) <= samePlaceRadius }
+            warnedPlaces.append(WarnedPlace(position: position, band: band, side: currentSide, at: time))
         }
         warningSerial += 1
         let event = AnnouncementEvent(
@@ -630,7 +668,7 @@ struct ObstacleAnnouncer: Sendable {
             dedupKey: "path-\(subject.label)-\(band)-\(warningSerial)",
             hapticOnly: hapticOnly
         )
-        undo = (event.id, before.0, before.1, before.2, before.3, before.4, before.5)
+        undo = (event.id, before.0, before.1)
         return event
     }
 
@@ -646,7 +684,7 @@ struct ObstacleAnnouncer: Sendable {
         // path. Only the nearest of each type matters.
         var nearest: [ElevationHazardType: ElevationHazard] = [:]
         for hazard in hazards where announcedHazardTypes.contains(hazard.type)
-            && (hazard.type == .dropOff || alertFilter?.allows(DangerLevel(of: hazard.type)) ?? true) {
+            && (hazard.type.isFallRisk || alertFilter?.allows(DangerLevel(of: hazard.type)) ?? true) {
             if hazard.distance < (nearest[hazard.type]?.distance ?? .infinity) {
                 nearest[hazard.type] = hazard
             }
@@ -682,7 +720,6 @@ struct ObstacleAnnouncer: Sendable {
             guard rearmed else { continue }
 
             let (priority, haptic) = urgency(of: hazard.type, band: band, of: hazardBands.count)
-            guard admit(priority, at: time) else { continue }
             let before = state
             state.spoke(band: band, direction: nil, isStop: priority == .critical, at: time)
             let event = AnnouncementEvent(
@@ -728,16 +765,6 @@ struct ObstacleAnnouncer: Sendable {
 
     // MARK: - Shared rules
 
-    /// The global gate: one announcement per `minimumInterval`, except escalations.
-    private mutating func admit(_ priority: AnnouncementPriority, at time: TimeInterval) -> Bool {
-        if time - lastAnnouncement < minimumInterval, let last = lastPriority, priority <= last {
-            return false
-        }
-        lastAnnouncement = time
-        lastPriority = priority
-        return true
-    }
-
     private func urgency(ofBand band: Int, of count: Int) -> (priority: AnnouncementPriority, haptic: HapticID) {
         switch count - 1 - band {
         case 0: (.critical, .stop)
@@ -746,17 +773,23 @@ struct ObstacleAnnouncer: Sendable {
         }
     }
 
-    /// A drop-off is a fall risk at any distance and gets "Stop" up close; a kerb or step
-    /// is something to be ready for, so it tops out at high priority.
+    /// A drop-off or stairs going down is a fall risk at any distance and gets "Stop" up
+    /// close; a kerb, a step or stairs going up is something to be ready for, so it tops out
+    /// at high priority.
     private func urgency(
         of type: ElevationHazardType, band: Int, of count: Int
     ) -> (priority: AnnouncementPriority, haptic: HapticID) {
         let (priority, haptic) = urgency(ofBand: band, of: count)
         switch type {
-        case .dropOff:
+        case .dropOff, .stairsDown:
             return priority < .high ? (.high, .obstacleNearer) : (priority, haptic)
         default:
             return priority == .critical ? (.high, .obstacleNearer) : (priority, haptic)
         }
     }
+}
+
+extension ElevationHazardType {
+    /// An edge someone can fall from: warned earlier, said "Stop" farther out, never filtered.
+    var isFallRisk: Bool { self == .dropOff || self == .stairsDown }
 }

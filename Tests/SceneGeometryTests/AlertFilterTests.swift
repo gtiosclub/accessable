@@ -145,16 +145,16 @@ struct QuieterAnnouncementTests {
         )
     }
 
-    @Test("a second chair soon after the first is a buzz, not a sentence")
-    func repeatedKindIsHapticOnly() {
+    @Test("a second chair soon after the first is said too, with what to do")
+    func repeatedKindIsSpoken() {
         var announcer = ObstacleAnnouncer()
         var spoken: [AnnouncementEvent] = []
         // One chair, then the path clears for 6 s, then another chair.
         for step in 0 ..< 3 { spoken += announcer.announcements(for: boxedIn(at: 2), hazards: [], at: Double(step) * 0.1) }
         for step in 3 ..< 60 { spoken += announcer.announcements(for: [], hazards: [], at: Double(step) * 0.1) }
         for step in 60 ..< 63 { spoken += announcer.announcements(for: boxedIn(at: 2), hazards: [], at: Double(step) * 0.1) }
-        #expect(spoken.map(\.hapticOnly) == [false, true])
-        #expect(spoken.allSatisfy { $0.haptic != nil })
+        #expect(spoken.map(\.hapticOnly) == [false, false])
+        #expect(spoken.allSatisfy { $0.text.hasSuffix("Slow down and step round it.") })
     }
 
     @Test("a second chair that comes with a way round is still said")
@@ -168,7 +168,7 @@ struct QuieterAnnouncementTests {
         // (between them, "Straight ahead now" once the first is passed)
         let warnings = spoken.filter { $0.dedupKey?.hasPrefix("path-chair") == true }
         #expect(warnings.map(\.hapticOnly) == [false, false])
-        #expect(warnings.last?.text == "Chair ahead. One step left.")
+        #expect(warnings.last?.text == "Obstacle ahead. One step left.")
     }
 
     @Test("past the quiet window the same kind of thing is said again")
@@ -310,7 +310,7 @@ struct PathWarningTests {
         _ = announcer.announcements(for: [object("chair", at: 2, track: track)], hazards: [], path: left, at: 0.1)
         let warning = try #require(announcer.currentWarning)
         #expect(warning == PathWarning(
-            name: "Chair", distance: 2, isStop: false, advice: "One step left", trackID: track, side: .left, offset: -0.7
+            name: "Obstacle", distance: 2, isStop: false, advice: "One step left", trackID: track, side: .left, offset: -0.7
         ))
     }
 
@@ -332,7 +332,7 @@ struct PathWarningTests {
             _ = announcer.announcements(for: [object("chair", at: 1)], hazards: step, at: Double(frame) * 0.1)
         }
         #expect(announcer.currentWarning?.isStop == true)
-        #expect(announcer.currentWarning?.name == "Chair")
+        #expect(announcer.currentWarning?.name == "Obstacle")
         for frame in 3 ..< 30 {
             _ = announcer.announcements(for: [], hazards: [], at: Double(frame) * 0.1)
         }
@@ -366,7 +366,7 @@ struct PreciseAdviceTests {
         let chair = Detection(label: "chair", confidence: 0.9, boundingBox: .zero, bearing: .ahead, origin: .model, isHazard: true)
         let right = PathAssessment(clearDirection: .right, sidestep: 0.5)
         #expect(SpokenPhrasing.guidance(for: chair, priority: .critical, path: right) == "Stop. One step right.")
-        #expect(SpokenPhrasing.guidance(for: chair, priority: .critical, path: nil) == "Stop. Chair ahead.")
+        #expect(SpokenPhrasing.guidance(for: chair, priority: .critical, path: nil) == "Stop. Obstacle ahead. Turn slowly to find a clear way.")
     }
 }
 
@@ -391,14 +391,14 @@ struct StraightAheadTests {
         for frame in 0 ..< 2 {
             events.append(announcer.announcements(for: [chair(at: 2)], hazards: [], path: right, at: Double(frame) * 0.1))
         }
-        #expect(events[1].first?.text == "Chair ahead. One step right.")
+        #expect(events[1].first?.text == "Obstacle ahead. One step right.")
         // The user steps right; the chair leaves the corridor. 0.5 s later, well inside
         // the 2.5 s gap since the instruction, the answer comes.
         for frame in 2 ..< 12 {
             events.append(announcer.announcements(for: [], hazards: [], path: .clear, at: Double(frame) * 0.1))
         }
         let spoken = events.flatMap { $0 }.map(\.text)
-        #expect(spoken == ["Chair ahead. One step right.", "Straight ahead now."])
+        #expect(spoken == ["Obstacle ahead. One step right.", "Straight ahead now."])
         let answer = try #require(events.flatMap { $0 }.last)
         #expect(answer.dedupKey == ObstacleAnnouncer.straightAheadKey)
     }
@@ -406,7 +406,7 @@ struct StraightAheadTests {
     @Test("the shared speech budget lets the answer through right after the instruction")
     func budgetLetsItThrough() {
         var budget = SpeechBudget()
-        let instruction = AnnouncementEvent(category: .hazard, priority: .high, text: "Chair ahead. One step right.", source: .obstacleDetection)
+        let instruction = AnnouncementEvent(category: .hazard, priority: .high, text: "Obstacle ahead. One step right.", source: .obstacleDetection)
         let answer = AnnouncementEvent(
             category: .hazard, priority: .high, text: "Straight ahead now.", source: .obstacleDetection,
             dedupKey: ObstacleAnnouncer.straightAheadKey
@@ -425,7 +425,7 @@ struct StraightAheadTests {
         for frame in 3 ..< 40 {
             spoken += announcer.announcements(for: [], hazards: [], at: Double(frame) * 0.1).map(\.text)
         }
-        #expect(spoken == ["Stop. Chair ahead.", "Path clear."])
+        #expect(spoken == ["Stop. Obstacle ahead. Turn slowly to find a clear way.", "Path clear."])
     }
 }
 
@@ -469,7 +469,7 @@ struct SteeringTests {
         _ = announcer.announcements(for: [chair], hazards: [], path: left, at: 0)
         let event = try #require(announcer.announcements(for: [chair], hazards: [], path: left, at: 0.1).first)
         #expect(event.haptic == .obstacleNearer)
-        #expect(event.text == "Chair ahead. One step left.")
+        #expect(event.text == "Obstacle ahead. One step left.")
         #expect(announcer.currentWarning?.offset == -0.5)
     }
 }

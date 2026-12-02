@@ -11,9 +11,9 @@ import os
 ///
 /// The session runs gravity-aligned world tracking, or during a trip geo-tracking (AR-2), whose
 /// east-up-south world keeps +Y up too; the floor fit and walking corridor assume it. On LiDAR
-/// devices it adds `sceneDepth` (T2). Smoothed scene depth
-/// is deliberately not requested: it averages several frames, so it lags behind anything
-/// moving toward the user, and nothing in the pipeline needs it. During trips, where Apple
+/// devices it adds `sceneDepth` (T2), and smoothed scene depth for the ground alone: it
+/// averages several frames, which steadies kerbs and stairs but would show anything moving
+/// toward the user late, so obstacles and people stay on raw `sceneDepth`. During trips, where Apple
 /// has imagery, it geo-tracks instead (AR-2); +Y is still up there.
 ///
 /// Threading: frames arrive on a private serial queue, one at a time and in order, and
@@ -137,6 +137,10 @@ final class ARSessionManager: NSObject, @unchecked Sendable {
         pinWideCamera(configuration, from: ARWorldTrackingConfiguration.supportedVideoFormats)
         if isDepthSupported {
             configuration.frameSemantics.insert(.sceneDepth)
+            // For the ground only (kerbs, stairs); see `ScenePerception`.
+            if ARWorldTrackingConfiguration.supportsFrameSemantics(.smoothedSceneDepth) {
+                configuration.frameSemantics.insert(.smoothedSceneDepth)
+            }
         } else {
             log.notice("sceneDepth unsupported; running without LiDAR depth")
         }
@@ -153,6 +157,9 @@ final class ARSessionManager: NSObject, @unchecked Sendable {
         pinWideCamera(configuration, from: ARGeoTrackingConfiguration.supportedVideoFormats)
         if ARGeoTrackingConfiguration.supportsFrameSemantics(.sceneDepth) {
             configuration.frameSemantics.insert(.sceneDepth)
+            if ARGeoTrackingConfiguration.supportsFrameSemantics(.smoothedSceneDepth) {
+                configuration.frameSemantics.insert(.smoothedSceneDepth)
+            }
         } else {
             log.notice("sceneDepth unsupported with geo-tracking; running without LiDAR depth")
         }

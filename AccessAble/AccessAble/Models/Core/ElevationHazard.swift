@@ -8,6 +8,10 @@ enum ElevationHazardType: String, Codable, CaseIterable, Sendable {
     case stepDown
     /// The ground falls far enough to be a fall risk rather than a step.
     case dropOff
+    /// A flight of stairs climbing ahead: several risers in a row, steadily up.
+    case stairsUp
+    /// A flight of stairs going down ahead: a fall risk, warned like a drop-off.
+    case stairsDown
     /// A change we can see but cannot measure — typically a hole in depth coverage.
     case unknown
 }
