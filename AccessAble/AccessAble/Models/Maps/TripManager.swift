@@ -120,9 +120,9 @@ actor TripManager: TripStateProviding {
     private var notAskedAt: [String: Date] = [:]
 
     // the public routing server is shared and slow to recover; this spaces requests and bounds a bad walk
-    private static let rerouteInterval: TimeInterval = 30
+    private static let rerouteInterval: TimeInterval = 15
     // a reroute that came back shows the server is answering, and a user still lost shouldn't wait as long again
-    private static let reroutedInterval: TimeInterval = 15
+    private static let reroutedInterval: TimeInterval = 10
     private static let maximumReroutes = 5
     // seconds; a reroute from an older precise fix would start where the user was, not where they are
     private static let rerouteFixAge: TimeInterval = 10
