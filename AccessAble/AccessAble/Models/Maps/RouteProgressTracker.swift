@@ -132,11 +132,11 @@ struct RouteProgressTracker {
     // a short leg first seen this far out still gets a warning, since its normal one never could
     private static let shortLegPrepareDistance: Double = 20
     // wider than a sidewalk plus typical urban GPS error
-    private static let offRouteDistance: Double = 30
+    private static let offRouteDistance: Double = 20
     private static let offRouteAccuracyFactor = 1.5
     // several fixes over time while moving, so drift at a crosswalk or a multipath burst doesn't trigger it
     private static let offRouteFixes = 3
-    private static let offRouteDuration: TimeInterval = 10
+    private static let offRouteDuration: TimeInterval = 5
     private static let offRouteMovement: Double = 8
     // nearer than the usual limit is safe only because the walking direction must also point away from the route:
     // drift while standing at a crosswalk has no walking direction, and walking along a wide sidewalk agrees with it
