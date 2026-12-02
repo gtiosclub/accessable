@@ -38,10 +38,21 @@ struct ReportAwareRoutingService: RoutingService {
         options: RouteOptions
     ) async throws -> NavigationRoute {
         var options = options
+        options.alternates = 0
+        return try await routes(from: origin, to: destination, options: options)[0]
+    }
+
+    /// As `route`, each alternative listing the reports it passes and goes around too.
+    func routes(
+        from origin: GeoCoordinate,
+        to destination: GeoCoordinate,
+        options: RouteOptions
+    ) async throws -> [NavigationRoute] {
+        var options = options
         let given = options.reports
         options.reports = []
         guard origin != destination else {
-            return try await base.route(from: origin, to: destination, options: options)
+            return try await base.routes(from: origin, to: destination, options: options)
         }
         let center = GeoCoordinate(
             latitude: (origin.latitude + destination.latitude) / 2,
@@ -53,7 +64,7 @@ struct ReportAwareRoutingService: RoutingService {
         let fetchedIDs = Set(fetched.map(\.id))
         let nearby = fetched + given.filter { !fetchedIDs.contains($0.id) }
         guard !nearby.isEmpty else {
-            return try await base.route(from: origin, to: destination, options: options)
+            return try await base.routes(from: origin, to: destination, options: options)
         }
 
         let all = ReportExclusions.make(from: nearby, origin: origin, destination: destination, adding: options)
@@ -75,31 +86,37 @@ struct ReportAwareRoutingService: RoutingService {
 
         for exclusions in attempts {
             do {
-                return try await route(from: origin, to: destination, excluding: exclusions, among: nearby)
+                return try await routes(from: origin, to: destination, excluding: exclusions, among: nearby)
             } catch let error as RoutingError where error == .noRouteFound || error == .exclusionsRejected {
                 log.notice("No route excluding \(exclusions.excluded.count, privacy: .public) reports: \(String(describing: error), privacy: .public)")
                 try await clock.sleep(for: Self.retrySpacing)
             }
         }
         log.notice("Routing without reports")
-        return try await route(
+        return try await routes(
             from: origin, to: destination, excluding: ReportExclusions(options: options, excluded: []), among: nearby
         )
     }
 
-    private func route(
+    private func routes(
         from origin: GeoCoordinate,
         to destination: GeoCoordinate,
         excluding exclusions: ReportExclusions,
         among nearby: [Report]
-    ) async throws -> NavigationRoute {
-        var route = try await base.route(from: origin, to: destination, options: exclusions.options)
+    ) async throws -> [NavigationRoute] {
+        try await base.routes(from: origin, to: destination, options: exclusions.options).map {
+            Self.marking($0, excluded: exclusions.excluded, among: nearby)
+        }
+    }
+
+    private static func marking(_ route: NavigationRoute, excluded: [Report], among nearby: [Report]) -> NavigationRoute {
+        var route = route
         // excluded ones too: Valhalla excludes the edge nearest a report, so a route along the path beside it can
         // still pass it, and a blind user is safer told of an obstacle that turns out not to be in the way than not
         // told of one that is
         route.unavoidedReports = ReportExclusions.reports(nearby, passedBy: route)
         let passed = Set(route.unavoidedReports.map(\.id))
-        route.avoidedReports = ReportExclusions.reports(exclusions.excluded, within: Self.avoidanceCorridor, of: route)
+        route.avoidedReports = ReportExclusions.reports(excluded, within: avoidanceCorridor, of: route)
             .filter { !passed.contains($0.id) }
         return route
     }

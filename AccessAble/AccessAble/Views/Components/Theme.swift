@@ -195,9 +195,9 @@ struct RouteTag: View {
 
     var body: some View {
         Text(text)
-            .font(.title2)
+            .font(.title3)
             .foregroundStyle(Theme.goodButton)
-            .padding(.horizontal, 16)
+            .padding(.horizontal, 14)
             .padding(.vertical, 2)
             .overlay(
                 RoundedRectangle(cornerRadius: 16, style: .continuous)
@@ -215,25 +215,25 @@ struct PlaceTitle: View {
             Text(place.name)
                 .font(.title.bold())
                 .accessibilityAddTraits(.isHeader)
-            Text(place.address)
-                .font(.body)
+            if !place.address.isEmpty {
+                Text(place.address)
+                    .font(.body)
+            }
         }
         .foregroundStyle(Theme.textOffWhite)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
-/// Collapsible "Steps" box on the route cards. Collapsed it is one row with a chevron.
+/// Collapsible "Steps" box on the route cards (Figma "collapsable drop down"). Collapsed it is one row with a
+/// chevron; opened, it shows the numbered steps, as on place details.
 struct StepsDisclosure: View {
-    let steps: [SampleRouteStep]
+    let steps: [String]
     @Binding var isExpanded: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Button {
-                Haptics.play(.selection)
-                withAnimation(.easeInOut(duration: 0.2)) { isExpanded.toggle() }
-            } label: {
+            Button(action: toggle) {
                 HStack(spacing: 10) {
                     Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
                         .font(.title2)
@@ -247,14 +247,13 @@ struct StepsDisclosure: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .accessibilityLabel("Steps, \(steps.count) of them")
             .accessibilityValue(isExpanded ? "Expanded" : "Collapsed")
             .accessibilityHint(isExpanded ? "Hides the steps" : "Shows the steps")
-            .agentButton(isExpanded ? "Hide steps" : "Show steps") {
-                withAnimation(.easeInOut(duration: 0.2)) { isExpanded.toggle() }
-            }
+            .agentButton(isExpanded ? "Hide steps" : "Show steps", action: toggle)
 
             if isExpanded {
-                RouteStepsList(steps: steps)
+                NumberedRouteSteps(steps: steps, showsAll: true)
                     .padding(.bottom, 8)
                     .transition(.opacity)
             }
@@ -264,6 +263,11 @@ struct StepsDisclosure: View {
         .padding(.vertical, 4)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Theme.darkGrey, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
+
+    private func toggle() {
+        Haptics.play(.selection)
+        withAnimation(.easeInOut(duration: 0.2)) { isExpanded.toggle() }
     }
 }
 
@@ -347,15 +351,87 @@ extension View {
     }
 }
 
-/// Light-gray rounded square where a place photo will go.
-struct PlaceThumbnail: View {
+/// Rounded square with a photo of the place (from `PlacePhotoService`), light gray until one
+/// loads or when there is none. The overlay given (an icon) only shows while there's no photo.
+struct PlaceThumbnail<Overlay: View>: View {
+    var name: String?
+    var coordinate: GeoCoordinate?
     var size: CGFloat = 80
+    @ViewBuilder var overlay: Overlay
+
+    @State private var photo: PlacePhoto?
 
     var body: some View {
         RoundedRectangle(cornerRadius: 16, style: .continuous)
             .fill(Theme.placeholder)
             .frame(width: size, height: size)
+            .overlay {
+                if let photo {
+                    Image(uiImage: photo.image)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: size, height: size)
+                        .transition(.opacity)
+                } else {
+                    overlay
+                }
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
             .accessibilityHidden(true)
+            .task(id: lookupKey) {
+                guard let name, let coordinate else { return }
+                let found = await PlacePhotoService.shared.photo(name: name, coordinate: coordinate)
+                withAnimation(.easeOut(duration: 0.2)) { photo = found }
+            }
+    }
+
+    private var lookupKey: String {
+        guard let name, let coordinate else { return "" }
+        return "\(name)|\(coordinate.latitude),\(coordinate.longitude)"
+    }
+}
+
+extension PlaceThumbnail where Overlay == EmptyView {
+    init(name: String? = nil, coordinate: GeoCoordinate? = nil, size: CGFloat = 80) {
+        self.init(name: name, coordinate: coordinate, size: size) { EmptyView() }
+    }
+}
+
+/// The large photo at the top of a place's details, with where it came from. Nothing while
+/// loading or when no photo is found, so the card doesn't jump around for a gray box.
+struct PlaceHeaderPhoto: View {
+    let name: String
+    let coordinate: GeoCoordinate
+
+    @State private var photo: PlacePhoto?
+
+    var body: some View {
+        Group {
+            if let photo {
+                VStack(alignment: .leading, spacing: 4) {
+                    Color.clear
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 180)
+                        .overlay {
+                            Image(uiImage: photo.image)
+                                .resizable()
+                                .scaledToFill()
+                        }
+                        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        .accessibilityLabel("Photo of \(name)")
+                        .accessibilityAddTraits(.isImage)
+                    Text("Photo: \(photo.credit)")
+                        .font(.caption2)
+                        .foregroundStyle(.white.opacity(0.6))
+                        .accessibilityHidden(true)
+                }
+                .transition(.opacity)
+            }
+        }
+        .task(id: "\(name)|\(coordinate.latitude),\(coordinate.longitude)") {
+            let found = await PlacePhotoService.shared.photo(name: name, coordinate: coordinate)
+            withAnimation(.easeOut(duration: 0.25)) { photo = found }
+        }
     }
 }
 

@@ -1,0 +1,77 @@
+{
+  "photos" : [
+    {
+      "commonsFile" : "Alexander Memorial Coliseum IN THE FOREGROUND AND DOWNTOWN ATLANTA IN THE BACKGROUND.JPG",
+      "lat" : 33.7806095,
+      "lon" : -84.3927657,
+      "name" : "Alexander Memorial Coliseum in McCamish Pavilion"
+    },
+    {
+      "commonsFile" : "Atlanta Contemporary Art Center.jpg",
+      "lat" : 33.7730049,
+      "lon" : -84.4051807,
+      "name" : "Atlanta Contemporary Art Center"
+    },
+    {
+      "commonsFile" : "Marcus Nanotechnology Research Building 2010.jpg",
+      "lat" : 33.7788732,
+      "lon" : -84.3984014,
+      "name" : "Bernie Marcus Nanotechnology Building"
+    },
+    {
+      "commonsFile" : "BobbyDoddStadiumGTMiami2008.jpg",
+      "lat" : 33.7725515,
+      "lon" : -84.3929615,
+      "name" : "Bobby Dodd Stadium"
+    },
+    {
+      "commonsFile" : "JO Atlanta 1996 - Piscine.jpg",
+      "lat" : 33.7755303,
+      "lon" : -84.4039546,
+      "name" : "Campus Recreation Center"
+    },
+    {
+      "commonsFile" : "Klaus Building Front.jpg",
+      "lat" : 33.7771744,
+      "lon" : -84.3962169,
+      "name" : "Christopher W. Klaus Advanced Computing Building"
+    },
+    {
+      "commonsFile" : "Klaus Building Front.jpg",
+      "lat" : 33.7773829,
+      "lon" : -84.3972745,
+      "name" : "College of Computing Building"
+    },
+    {
+      "commonsFile" : "Crum & Forster Building in 2017 3.jpg",
+      "lat" : 33.7757066,
+      "lon" : -84.3885476,
+      "name" : "Crum and Forster Building"
+    },
+    {
+      "commonsFile" : "DramaTech, Robert Ferst Center for the Arts.jpg",
+      "lat" : 33.7752999,
+      "lon" : -84.3991059,
+      "name" : "DramaTech"
+    },
+    {
+      "commonsFile" : "G. Wayne Clough Undergraduate Learning Commons.jpg",
+      "lat" : 33.7746658,
+      "lon" : -84.3963748,
+      "name" : "G. Wayne Clough Undergraduate Learning Commons"
+    },
+    {
+      "commonsFile" : "Russ Chandler Stadium.jpg",
+      "lat" : 33.7776697,
+      "lon" : -84.394661,
+      "name" : "Russ Chandler Stadium"
+    },
+    {
+      "commonsFile" : "Georgia Tech School of Management.JPG",
+      "lat" : 33.7763254,
+      "lon" : -84.3880651,
+      "name" : "Scheller College of Business"
+    }
+  ],
+  "source" : "OpenStreetMap contributors (ODbL), through the Overpass API; images from Wikimedia Commons"
+}

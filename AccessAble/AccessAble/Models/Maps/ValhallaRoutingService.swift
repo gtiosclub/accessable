@@ -22,6 +22,15 @@ struct ValhallaRoutingService: RoutingService {
     func route(
         from origin: GeoCoordinate, to destination: GeoCoordinate, options: RouteOptions
     ) async throws -> NavigationRoute {
+        var options = options
+        options.alternates = 0
+        return try await routes(from: origin, to: destination, options: options)[0]
+    }
+
+    /// Valhalla's `alternates`: its best route, then the others it found, which may be none.
+    func routes(
+        from origin: GeoCoordinate, to destination: GeoCoordinate, options: RouteOptions
+    ) async throws -> [NavigationRoute] {
         guard options.walkingSpeed.isFinite, options.walkingSpeed > 0 else {
             log.error("Invalid walking speed: \(options.walkingSpeed, privacy: .public) m/s")
             throw RoutingError.invalidResponse
@@ -53,7 +62,7 @@ struct ValhallaRoutingService: RoutingService {
         }
         switch http.statusCode {
         case 200:
-            return try decodeRoute(data)
+            return try decodeRoutes(data)
         case 400:
             throw requestError(data)
         // 429 is Stadia out of credits or a server throttling us; 402 is Stadia asking for payment.
@@ -80,9 +89,9 @@ struct ValhallaRoutingService: RoutingService {
         }
     }
 
-    private func decodeRoute(_ data: Data) throws -> NavigationRoute {
+    private func decodeRoutes(_ data: Data) throws -> [NavigationRoute] {
         do {
-            return try ValhallaGeometryDecoder.decodeRoute(from: data)
+            return try ValhallaGeometryDecoder.decodeRoutes(from: data)
         } catch ValhallaGeometryDecoder.DecodeError.unsuccessfulRoute {
             log.error("Valhalla trip status was unsuccessful")
             throw RoutingError.noRouteFound
@@ -129,6 +138,7 @@ struct ValhallaRoutingService: RoutingService {
         let body = RouteRequest(
             locations: [Location(origin), Location(destination)],
             costingOptions: CostingOptions(pedestrian: Pedestrian(options)),
+            alternates: options.alternates > 0 ? min(options.alternates, 3) : nil,
             excludeLocations: options.excludeLocations.isEmpty
                 ? nil
                 : options.excludeLocations.map(Location.init),
@@ -168,6 +178,8 @@ struct ValhallaRoutingService: RoutingService {
         let locations: [Location]
         let costing = "pedestrian"
         let costingOptions: CostingOptions
+        /// Left out when none are wanted, so a plain route request is unchanged.
+        let alternates: Int?
         let excludeLocations: [Location]?
         let excludePolygons: [[[Double]]]?
         // The decoder converts either unit; kilometres keeps the response metric.

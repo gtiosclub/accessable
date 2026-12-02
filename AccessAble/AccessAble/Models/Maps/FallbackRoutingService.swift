@@ -72,6 +72,15 @@ struct FallbackRoutingService: RoutingService {
     func route(
         from origin: GeoCoordinate, to destination: GeoCoordinate, options: RouteOptions
     ) async throws -> NavigationRoute {
+        var options = options
+        options.alternates = 0
+        return try await routes(from: origin, to: destination, options: options)[0]
+    }
+
+    /// As `route`, with the alternatives of whichever server answers.
+    func routes(
+        from origin: GeoCoordinate, to destination: GeoCoordinate, options: RouteOptions
+    ) async throws -> [NavigationRoute] {
         let excludes = !options.excludeLocations.isEmpty || !options.excludePolygons.isEmpty
         var primaryErrors: [RoutingError] = []
         let elapsed = clock.stopwatch()
@@ -91,10 +100,10 @@ struct FallbackRoutingService: RoutingService {
                 continue
             }
             do {
-                let route = try await primaryRoute(primary, timeout: wait, from: origin, to: destination,
-                                                   options: options)
+                let routes = try await primaryRoutes(primary, timeout: wait, from: origin, to: destination,
+                                                     options: options)
                 lastTimeout.clear()
-                return route
+                return routes
             } catch is CancellationError where Task.isCancelled {
                 throw CancellationError()
             } catch is PrimaryTimedOut {
@@ -113,16 +122,16 @@ struct FallbackRoutingService: RoutingService {
             // no route at all is the answer; anything else may be the exclusions' fault, so fewer can be tried
             throw primaryErrors.contains(.noRouteFound) ? RoutingError.noRouteFound : RoutingError.exclusionsRejected
         }
-        return try await fallbackRoute(from: origin, to: destination, options: options, after: primaryErrors)
+        return try await fallbackRoutes(from: origin, to: destination, options: options, after: primaryErrors)
     }
 
-    private func fallbackRoute(
+    private func fallbackRoutes(
         from origin: GeoCoordinate, to destination: GeoCoordinate, options: RouteOptions,
         after primaryErrors: [RoutingError]
-    ) async throws -> NavigationRoute {
+    ) async throws -> [NavigationRoute] {
         try Task.checkCancellation()
         do {
-            return try await fallback.route(from: origin, to: destination, options: options)
+            return try await fallback.routes(from: origin, to: destination, options: options)
         } catch {
             if Task.isCancelled || error is CancellationError { throw CancellationError() }
             log.error("Apple Maps failed: \(String(describing: error), privacy: .public)")
@@ -130,21 +139,21 @@ struct FallbackRoutingService: RoutingService {
         }
     }
 
-    /// `primary`'s route or error, or `PrimaryTimedOut` after `timeout`, whichever comes first; the other is
+    /// `primary`'s routes or error, or `PrimaryTimedOut` after `timeout`, whichever comes first; the other is
     /// cancelled, as is `primary` when the caller is.
-    private func primaryRoute(
+    private func primaryRoutes(
         _ primary: any RoutingService, timeout: Duration,
         from origin: GeoCoordinate, to destination: GeoCoordinate, options: RouteOptions
-    ) async throws -> NavigationRoute {
-        let outcome = FirstOutcome<NavigationRoute>()
+    ) async throws -> [NavigationRoute] {
+        let outcome = FirstOutcome<[NavigationRoute]>()
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
                 outcome.wait(continuation)
                 // Not structured, so a request that ignores cancellation can't hold up the fallback.
                 outcome.cancelsOnFinish(Task {
                     do {
-                        outcome.finish(.success(try await primary.route(from: origin, to: destination,
-                                                                        options: options)))
+                        outcome.finish(.success(try await primary.routes(from: origin, to: destination,
+                                                                         options: options)))
                     } catch {
                         outcome.finish(.failure(error))
                     }

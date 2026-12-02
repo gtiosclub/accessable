@@ -134,7 +134,24 @@ enum ValhallaGeometryDecoder {
     /// `NavigationRoute`, not taken from Valhalla.
     /// - Throws: `DecodeError`, `DecodingError`, or `NavigationRoute.ValidationError`.
     static func decodeRoute(from data: Data) throws -> NavigationRoute {
-        let trip = try decodeNormalizedTrip(from: data)
+        try route(from: try decodeNormalizedTrip(from: data))
+    }
+
+    /// The trip, then each of its `alternates`. An alternate that can't be read is left out rather than losing the
+    /// main route.
+    static func decodeRoutes(from data: Data) throws -> [NavigationRoute] {
+        let main = try decodeRoute(from: data)
+        guard let response = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let alternates = response["alternates"] as? [[String: Any]]
+        else { return [main] }
+        // each alternate is a whole {"trip": …}, read as its own response
+        return [main] + alternates.compactMap { alternate in
+            guard let data = try? JSONSerialization.data(withJSONObject: alternate) else { return nil }
+            return try? decodeRoute(from: data)
+        }
+    }
+
+    private static func route(from trip: NormalizedTrip) throws -> NavigationRoute {
         // We only ever send an origin and a destination, so any other leg count is a response we didn't ask for.
         guard trip.legs.count == 1 else { throw DecodeError.unexpectedLegCount }
         let leg = trip.legs[0].geometry

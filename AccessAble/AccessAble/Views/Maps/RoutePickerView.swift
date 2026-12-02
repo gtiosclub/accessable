@@ -2,16 +2,17 @@ import SwiftUI
 
 /// Owner: Maps (2.x). Steps through route options to a place, one card at a time.
 ///
-/// A new route is the real walking route from Valhalla. Valhalla returns one, so there is one
-/// option until preferences add another (such as fewest stairs); Last and Next show once there
-/// is more than one. Pick Route hands that exact route to the trip. Recorded routes aren't
-/// stored yet, so that mode says there are none.
+/// A new route is the real walking route from Valhalla, which finds up to two alternatives in the
+/// same request; Last / Next Route step through them, and are left out when there are none. Pick Route
+/// hands that exact route to the trip. Recorded routes aren't stored yet, so that mode says
+/// there are none.
 struct RoutePickerView: View {
     @Environment(AppRouter.self) private var router
     let place: SamplePlace
     let mode: RoutePlanMode
     let origin: SamplePlace?
     @State private var details: PlaceDetailViewModel
+    @State private var showsSteps = false
 
     /// - Parameter planned: The route the details screen already found, so it isn't asked for again.
     init(
@@ -54,29 +55,48 @@ struct RoutePickerView: View {
         .modifier(RealRouteModifier(details: details, isActive: mode == .new))
     }
 
+    /// Figma "choice": the place, the route's labels, its steps in a drop-down, Pick Route, then Last / Next Route
+/// when there is more than one route.
     @ViewBuilder
     private var cardContent: some View {
-        Text("Destination: \(place.name)")
-            .font(.subheadline)
+        PlaceTitle(place: place)
         switch mode {
         case .new: walkingRoute
         case .recorded: recordedRoute
         }
+        // Not in the Figma frame, but with the navigation bar hidden this is the only way back.
+        // An outlined pill, as on place details.
         AgentButton("Back") { router.pop() }
-            .buttonStyle(.plain)
-            .font(.subheadline)
-            .frame(maxWidth: .infinity, minHeight: AccessibilityMetrics.minimumTapTarget)
+            .buttonStyle(.pill(.outline))
     }
 
     // MARK: - New: the real route
 
     @ViewBuilder
     private var walkingRoute: some View {
-        Text("Walking Route")
-            .font(.title2.bold())
-            .accessibilityAddTraits(.isHeader)
-        RoutePreview(details: details, origin: origin)
-            .padding(.top, 4)
+        if details.route != nil {
+            FlowLayout(spacing: 10) {
+                ForEach(details.routeTags, id: \.self) { RouteTag(text: $0) }
+            }
+            // The labels are short; VoiceOver reads the full summary (turns, crosswalks, reports) instead.
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(details.summary ?? details.routeTags.joined(separator: ", "))
+            if let note = details.backupNote {
+                Label(note, systemImage: "exclamationmark.triangle")
+                    .font(.footnote)
+                    .foregroundStyle(Theme.textOffWhite)
+            }
+            if origin != nil {
+                Text("Walking directions start where you are.")
+                    .font(.footnote)
+                    .foregroundStyle(.white.opacity(0.7))
+            }
+            StepsDisclosure(steps: details.steps, isExpanded: $showsSteps)
+        } else {
+            // Finding the route, location off, or failed with Try again.
+            RoutePreview(details: details, origin: origin)
+        }
+
         AgentButton("Pick Route") {
             guard let planned = details.plannedRoute else { return }
             Haptics.play(.success)
@@ -84,9 +104,30 @@ struct RoutePickerView: View {
         }
         .buttonStyle(.pill(.primary))
         .disabled(details.plannedRoute == nil)
-        .opacity(details.plannedRoute == nil ? Theme.dimmedOpacity : 1)
         .accessibilityHint(details.plannedRoute == nil ? "Available once the route is found" : "Starts walking this route")
-        .padding(.top, 8)
+
+        // Only when the routing service found other routes.
+        if details.routeChoices.count > 1 {
+            HStack(spacing: 16) {
+                AgentButton("Last Route") { showRoute(details.selectedRouteIndex - 1) }
+                    .buttonStyle(.pill(.outline))
+                    .disabled(!details.hasPreviousRoute)
+                AgentButton("Next Route") { showRoute(details.selectedRouteIndex + 1) }
+                    .buttonStyle(.pill(.primary))
+                    .disabled(!details.hasNextRoute)
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel(details.routePosition ?? "")
+        }
+    }
+
+    private func showRoute(_ index: Int) {
+        Haptics.play(.selection)
+        details.showRoute(at: index)
+        if let position = details.routePosition {
+            let labels = details.routeTags.joined(separator: ", ")
+            AccessibilityNotification.Announcement("\(position): \(labels)").post()
+        }
     }
 
     // MARK: - Recorded

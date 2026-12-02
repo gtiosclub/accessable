@@ -54,6 +54,7 @@ struct PlaceDetailView: View {
 
     var body: some View {
         RouteMapCardLayout(details: details, origin: origin) {
+            PlaceHeaderPhoto(name: details.destination.name, coordinate: details.destination.coordinate)
             if let saved = savedPlace, let label = saved.label {
                 Label(label, systemImage: "bookmark.fill")
                     .font(.title2.bold())
@@ -203,28 +204,7 @@ struct RoutePreview: View {
     let details: PlaceDetailViewModel
     /// Picked in search; nil for My Location.
     var origin: SamplePlace?
-
-    /// Steps shown before "+ N more steps".
-    private static let stepCount = 3
-    /// "+ N more steps" was tapped: every step shows, in a scrollable list.
-    @State private var isExpanded = false
-
-    private func stepList(_ steps: [String]) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            ForEach(Array(steps.enumerated()), id: \.offset) { index, step in
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text("\(index + 1).")
-                        .monospacedDigit()
-                        .accessibilityHidden(true)
-                    Text(step)
-                        .lineLimit(isExpanded ? nil : 2)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .accessibilityElement(children: .combine)
-                .accessibilityLabel("Step \(index + 1), \(step)")
-            }
-        }
-    }
+    @State private var showsSteps = false
 
     var body: some View {
         if let summary = details.summary {
@@ -240,39 +220,9 @@ struct RoutePreview: View {
                         .font(.footnote)
                         .foregroundStyle(.white.opacity(0.7))
                 }
-                VStack(alignment: .leading, spacing: 6) {
-                    if isExpanded {
-                        // Every step, scrollable inside the card so the buttons below stay in reach.
-                        ScrollView {
-                            stepList(details.steps)
-                        }
-                        .frame(maxHeight: 260)
-                        .scrollIndicators(.visible)
-                    } else {
-                        // A preview only, so the card fits under the title; the trip reads every step.
-                        stepList(Array(details.steps.prefix(Self.stepCount)))
-                    }
-                    let remaining = details.steps.count - Self.stepCount
-                    if remaining > 0 {
-                        Button {
-                            Haptics.play(.selection)
-                            withAnimation(.easeInOut(duration: 0.2)) { isExpanded.toggle() }
-                        } label: {
-                            Label(isExpanded ? "Show fewer steps" : (remaining == 1 ? "+ 1 more step" : "+ \(remaining) more steps"),
-                                  systemImage: isExpanded ? "chevron.up" : "chevron.down")
-                                .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(Theme.cyan)
-                                .frame(maxWidth: .infinity, minHeight: AccessibilityMetrics.minimumTapTarget, alignment: .leading)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(isExpanded ? "Show fewer steps" : (remaining == 1 ? "Show 1 more step" : "Show \(remaining) more steps"))
-                        .agentButton(isExpanded ? "Show fewer steps" : (remaining == 1 ? "Show 1 more step" : "Show \(remaining) more steps")) {
-                            withAnimation(.easeInOut(duration: 0.2)) { isExpanded.toggle() }
-                        }
-                    }
-                }
-                .font(.subheadline)
+                // The same drop-down as the route picker: "Steps", opening to the numbered list.
+                StepsDisclosure(steps: details.steps, isExpanded: $showsSteps)
+                    .padding(.top, 4)
             }
         } else if let message = details.errorMessage {
             VStack(alignment: .leading, spacing: 10) {
@@ -296,6 +246,82 @@ struct RoutePreview: View {
             }
             .accessibilityElement(children: .combine)
         }
+    }
+}
+
+/// A route's steps, numbered: the first few, then "+ N more steps" to show every one in a scrollable list. On
+/// place details and the route picker.
+struct NumberedRouteSteps: View {
+    let steps: [String]
+    /// Every step in full, with no "+ N more steps" (inside the opened Steps drop-down).
+    var showsAll = false
+
+    /// Steps shown before "+ N more steps".
+    private static let stepCount = 3
+    /// "+ N more steps" was tapped: every step shows, in a scrollable list.
+    @State private var isExpanded = false
+
+    private func stepList(_ steps: [String]) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ForEach(Array(steps.enumerated()), id: \.offset) { index, step in
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text("\(index + 1).")
+                        .monospacedDigit()
+                        .accessibilityHidden(true)
+                    Text(step)
+                        .lineLimit(isExpanded || showsAll ? nil : 2)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel("Step \(index + 1), \(step)")
+            }
+        }
+    }
+
+    var body: some View {
+        if showsAll {
+            // The card around it already scrolls.
+            stepList(steps)
+                .font(.subheadline)
+        } else {
+            preview
+        }
+    }
+
+    private var preview: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if isExpanded {
+                // Every step, scrollable inside the card so the buttons below stay in reach.
+                ScrollView {
+                    stepList(steps)
+                }
+                .frame(maxHeight: 260)
+                .scrollIndicators(.visible)
+            } else {
+                // A preview only, so the card fits under the title; the trip reads every step.
+                stepList(Array(steps.prefix(Self.stepCount)))
+            }
+            let remaining = steps.count - Self.stepCount
+            if remaining > 0 {
+                Button {
+                    Haptics.play(.selection)
+                    withAnimation(.easeInOut(duration: 0.2)) { isExpanded.toggle() }
+                } label: {
+                    Label(isExpanded ? "Show fewer steps" : (remaining == 1 ? "+ 1 more step" : "+ \(remaining) more steps"),
+                          systemImage: isExpanded ? "chevron.up" : "chevron.down")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(Theme.cyan)
+                        .frame(maxWidth: .infinity, minHeight: AccessibilityMetrics.minimumTapTarget, alignment: .leading)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(isExpanded ? "Show fewer steps" : (remaining == 1 ? "Show 1 more step" : "Show \(remaining) more steps"))
+                .agentButton(isExpanded ? "Show fewer steps" : (remaining == 1 ? "Show 1 more step" : "Show \(remaining) more steps")) {
+                    withAnimation(.easeInOut(duration: 0.2)) { isExpanded.toggle() }
+                }
+            }
+        }
+        .font(.subheadline)
     }
 }
 

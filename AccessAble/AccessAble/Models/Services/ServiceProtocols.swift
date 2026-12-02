@@ -133,6 +133,21 @@ protocol RoutingService: Sendable {
     func route(
         from origin: GeoCoordinate, to destination: GeoCoordinate, options: RouteOptions
     ) async throws -> NavigationRoute
+
+    /// The best route first, then up to `options.alternates` others, for the route picker. Never empty.
+    /// - Throws: As `route`.
+    func routes(
+        from origin: GeoCoordinate, to destination: GeoCoordinate, options: RouteOptions
+    ) async throws -> [NavigationRoute]
+}
+
+extension RoutingService {
+    /// A service that can't offer alternatives gives its one route.
+    func routes(
+        from origin: GeoCoordinate, to destination: GeoCoordinate, options: RouteOptions
+    ) async throws -> [NavigationRoute] {
+        [try await route(from: origin, to: destination, options: options)]
+    }
 }
 
 /// Main actor because MKLocalSearchCompleter is.

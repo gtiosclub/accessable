@@ -715,8 +715,7 @@ private struct SuggestionRow: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 16) {
-                ZStack {
-                    PlaceThumbnail()
+                PlaceThumbnail(name: suggestion.title, coordinate: suggestion.coordinate) {
                     Image(systemName: "mappin.and.ellipse")
                         .font(.title2)
                         .foregroundStyle(Theme.navy)
@@ -781,8 +780,7 @@ private struct SavedPlaceRow: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 16) {
-                ZStack {
-                    PlaceThumbnail()
+                PlaceThumbnail(name: place.name, coordinate: place.coordinate) {
                     Image(systemName: "bookmark.fill")
                         .font(.title2)
                         .foregroundStyle(Theme.navy)
@@ -860,8 +858,7 @@ private struct RecentPlaceRow: View {
     var body: some View {
         Button(action: onTap) {
             HStack(spacing: 16) {
-                ZStack {
-                    PlaceThumbnail()
+                PlaceThumbnail(name: place.name, coordinate: place.coordinate) {
                     Image(systemName: "clock.arrow.circlepath")
                         .font(.title3.weight(.semibold))
                         .foregroundStyle(Theme.cyan)

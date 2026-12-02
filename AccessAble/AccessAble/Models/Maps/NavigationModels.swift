@@ -133,6 +133,8 @@ struct PlannedRoute: Hashable, Sendable {
     var requestedAt: Date
     /// The preferences the route was found with, which the trip's reroutes keep to.
     var preferences = RoutePreferences()
+    /// Other routes found with `route`, for the route picker; empty once one is picked.
+    var alternatives: [NavigationRoute] = []
     /// For a saved trip being resumed, the step of `route` that was next; nil for a trip from the route's start.
     var resumingAtStep: Int? = nil
 }
@@ -145,6 +147,9 @@ struct RouteOptions: Equatable, Sendable {
     /// Reports to route around besides those `ReportAwareRoutingService` fetches, such as one that just appeared on
     /// the route ahead. Only that service reads them; a plain routing service ignores them.
     var reports: [Report] = []
+    /// How many other routes `RoutingService.routes` may add after the best one, for the route picker. Fewer, or
+    /// none, may come back; `route` ignores it.
+    var alternates = 0
 
     // Valhalla pedestrian costing preferences. Nil, NaN, or infinite leaves Valhalla's default; Valhalla's client
     // clamps the rest to the ranges noted.

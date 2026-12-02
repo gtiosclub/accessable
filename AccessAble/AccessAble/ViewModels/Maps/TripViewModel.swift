@@ -11,6 +11,8 @@ final class TripViewModel {
     private(set) var tripState: TripState = .idle
     private(set) var destination: Destination?
     private(set) var route: NavigationRoute?
+    /// Other routes found with `route`, for the route picker.
+    private(set) var alternativeRoutes: [NavigationRoute] = []
     private(set) var routeError: RoutingError?
     /// Counts stored failures, so a repeat of the same error is still announced.
     private(set) var routeFailureCount = 0
@@ -66,9 +68,13 @@ final class TripViewModel {
         self.warnsOfPassedReports = warnsOfPassedReports
     }
 
+    /// Other routes asked for with each route, for the route picker. Valhalla finds them in the same request.
+    static let alternateCount = 2
+
     func setDestination(_ destination: Destination) {
         self.destination = destination
         route = nil
+        alternativeRoutes = []
         routeError = nil
         requestRoute()
     }
@@ -80,6 +86,7 @@ final class TripViewModel {
         routeTask = nil
         destination = planned.destination
         route = planned.route
+        alternativeRoutes = planned.alternatives
         routeRequestedAt = planned.requestedAt
         routePreferences = planned.preferences
         resumingAtStep = planned.resumingAtStep
@@ -109,7 +116,7 @@ final class TripViewModel {
     var plannedRoute: PlannedRoute? {
         guard let destination, let route, let routeRequestedAt else { return nil }
         return PlannedRoute(destination: destination, route: route, requestedAt: routeRequestedAt,
-                            preferences: routePreferences)
+                            preferences: routePreferences, alternatives: alternativeRoutes)
     }
 
     func retryRoute() {
@@ -324,11 +331,14 @@ final class TripViewModel {
             // a finished request no longer blocks new ones; a cancelled one has already been replaced
             defer { if !Task.isCancelled { routeTask = nil } }
             do {
-                let route = try await services.routing.route(
-                    from: origin, to: destination.coordinate, options: preferences.routeOptions
+                var options = preferences.routeOptions
+                options.alternates = Self.alternateCount
+                let routes = try await services.routing.routes(
+                    from: origin, to: destination.coordinate, options: options
                 )
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled, let route = routes.first else { return }
                 self.route = route
+                alternativeRoutes = Array(routes.dropFirst())
                 routeRequestedAt = requestedAt
                 routePreferences = preferences
                 // a fresh route starts where the user is
